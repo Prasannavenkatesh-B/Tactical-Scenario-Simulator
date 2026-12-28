@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { Plane, Shield, Ship, Bell } from 'lucide-react';
+import { Plane, Shield, Ship, Bell, PanelRightClose, PanelRightOpen, Maximize2, Minimize2, ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
 import type {
   TacticalUnit, Projectile, Explosion, DamageText,
   TerrainType, ThemeMode, FleetConfig, TacticalOverlays,
@@ -14,6 +14,7 @@ import { FleetModal } from './components/FleetModal';
 import { AnalyticsCharts } from './components/AnalyticsCharts';
 import { AARModal } from './components/AARModal';
 import { AgentCatalogModal } from './components/AgentCatalogModal';
+import { CollapsibleCard } from './components/CollapsibleCard';
 import {
   connectSimWebSocket,
   createSimSession,
@@ -54,6 +55,13 @@ export function App() {
   const [liveLatencies, setLiveLatencies] = useState<Record<string, number>>({});
   const [aarSummary, setAarSummary] = useState<AARSummary | null>(null);
   const [isAarOpen, setIsAarOpen] = useState<boolean>(false);
+  const [sidebarMode, setSidebarMode] = useState<'normal' | 'minimized' | 'maximized'>('normal');
+  const [cardOpen, setCardOpen] = useState<{ cockpit: boolean; telemetry: boolean; overlays: boolean }>({
+    cockpit: true,
+    telemetry: true,
+    overlays: true,
+  });
+  const [maximizedCard, setMaximizedCard] = useState<'cockpit' | 'telemetry' | 'overlays' | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const [selectedUnitId, setSelectedUnitId] = useState<string>('blue_air_1');
   const [manualOverride, setManualOverride] = useState<boolean>(true);
@@ -619,7 +627,7 @@ export function App() {
       {/* 2. MAIN VIEWPORT & SIDEBAR */}
       <div className="flex flex-1 relative overflow-hidden">
         {viewMode === 'radar' ? (
-          <>
+          <div className="relative flex-1 min-w-0 flex overflow-hidden">
             {/* High-Performance 2D Tactical Radar Canvas */}
             <RadarCanvas
               entitiesRef={entitiesRef}
@@ -717,7 +725,7 @@ export function App() {
                 );
               })}
             </div>
-          </>
+          </div>
         ) : (
           /* Recharts 3.10.1 Real-Time Analytics Dashboard */
           <div className="flex-1 overflow-y-auto">
@@ -732,30 +740,155 @@ export function App() {
           </div>
         )}
 
-        {/* Right-Hand Control & Telemetry Deck */}
-        <aside className={`w-96 border-l flex flex-col p-3.5 space-y-3.5 overflow-y-auto z-10 shrink-0 ${bgSidebar}`}>
-          {/* Active Unit Cockpit / Turret / Helm Override */}
-          <CockpitPanel
-            unit={activeUnit}
-            manualOverride={manualOverride}
-            onToggleManual={() => setManualOverride(prev => !prev)}
-            onFireWeapon={fireWeapon}
-            onSteer={steerManual}
-            theme={theme}
-          />
+        {/* Right-Hand Dynamic Control & Telemetry Deck (Minimize / Expand / Maximize) */}
+        {sidebarMode === 'minimized' ? (
+          <button
+            type="button"
+            onClick={() => setSidebarMode('normal')}
+            className={`border-l w-10 flex flex-col items-center justify-start pt-4 gap-3 z-10 shrink-0 transition hover:bg-sky-500/10 ${bgSidebar}`}
+            title="Expand Control Panel"
+          >
+            <PanelRightOpen className="w-4 h-4 text-sky-500" />
+            <span className="text-[10px] font-black uppercase tracking-widest text-slate-400 [writing-mode:vertical-rl]">
+              Controls & Telemetry
+            </span>
+          </button>
+        ) : (
+          <aside
+            className={`border-l flex flex-col p-2.5 space-y-2.5 overflow-y-auto z-10 shrink-0 transition-all duration-200 ${
+              sidebarMode === 'maximized' ? 'w-[540px] max-w-[55vw]' : 'w-96'
+            } ${bgSidebar}`}
+          >
+            {/* Sidebar Window Controls Bar */}
+            <div className={`flex items-center justify-between px-2 py-1 rounded-lg border shrink-0 ${
+              isLight ? 'bg-white border-slate-200' : 'bg-slate-950 border-slate-800'
+            }`}>
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                Control Deck
+              </span>
+              <div className="flex items-center space-x-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allOpen = cardOpen.cockpit && cardOpen.telemetry && cardOpen.overlays;
+                    setMaximizedCard(null);
+                    setCardOpen({ cockpit: !allOpen, telemetry: !allOpen, overlays: !allOpen });
+                  }}
+                  className="p-1 rounded text-slate-400 hover:text-sky-500 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  title="Expand / Collapse All Cards"
+                >
+                  {cardOpen.cockpit && cardOpen.telemetry && cardOpen.overlays ? (
+                    <ChevronsDownUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronsUpDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidebarMode(m => (m === 'maximized' ? 'normal' : 'maximized'))}
+                  className={`p-1 rounded transition ${
+                    sidebarMode === 'maximized'
+                      ? 'bg-sky-500/20 text-sky-500'
+                      : 'text-slate-400 hover:text-sky-500 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                  }`}
+                  title={sidebarMode === 'maximized' ? 'Restore Sidebar Width' : 'Maximize Sidebar Width'}
+                >
+                  {sidebarMode === 'maximized' ? (
+                    <Minimize2 className="w-3.5 h-3.5" />
+                  ) : (
+                    <Maximize2 className="w-3.5 h-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidebarMode('minimized')}
+                  className="p-1 rounded text-slate-400 hover:text-rose-500 hover:bg-slate-200/70 dark:hover:bg-slate-800"
+                  title="Minimize Sidebar (Full Radar View)"
+                >
+                  <PanelRightClose className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
 
-          {/* Telemetry Inspector (keyed by hudTick so it updates smoothly at 5 Hz) */}
-          <TelemetryInspector key={hudTick} unit={activeUnit} theme={theme} />
+            {/* 1. Fighter Cockpit / Turret / Helm */}
+            {(!maximizedCard || maximizedCard === 'cockpit') && (
+              <CollapsibleCard
+                title="Fighter Cockpit"
+                badge={activeUnit?.id}
+                expanded={maximizedCard === 'cockpit' || cardOpen.cockpit}
+                maximized={maximizedCard === 'cockpit'}
+                onToggleExpand={() => {
+                  setMaximizedCard(null);
+                  setCardOpen(p => ({ ...p, cockpit: !p.cockpit }));
+                }}
+                onToggleMaximize={() =>
+                  setMaximizedCard(m => (m === 'cockpit' ? null : 'cockpit'))
+                }
+                theme={theme}
+              >
+                <CockpitPanel
+                  unit={activeUnit}
+                  manualOverride={manualOverride}
+                  onToggleManual={() => setManualOverride(prev => !prev)}
+                  onFireWeapon={fireWeapon}
+                  onSteer={steerManual}
+                  theme={theme}
+                />
+              </CollapsibleCard>
+            )}
 
-          {/* Tactical Overlays Checkboxes & Simulation Pacing */}
-          <OverlaysControl
-            toggles={toggles}
-            onChangeToggles={setToggles}
-            simSpeed={simSpeed}
-            onChangeSpeed={setSimSpeed}
-            theme={theme}
-          />
-        </aside>
+            {/* 2. Telemetry Inspector */}
+            {(!maximizedCard || maximizedCard === 'telemetry') && (
+              <CollapsibleCard
+                title="Telemetry Inspector"
+                badge={activeUnit ? `${Math.round(activeUnit.health)}%` : undefined}
+                expanded={maximizedCard === 'telemetry' || cardOpen.telemetry}
+                maximized={maximizedCard === 'telemetry'}
+                onToggleExpand={() => {
+                  setMaximizedCard(null);
+                  setCardOpen(p => ({ ...p, telemetry: !p.telemetry }));
+                }}
+                onToggleMaximize={() =>
+                  setMaximizedCard(m => (m === 'telemetry' ? null : 'telemetry'))
+                }
+                theme={theme}
+              >
+                <TelemetryInspector key={hudTick} unit={activeUnit} theme={theme} />
+              </CollapsibleCard>
+            )}
+
+            {/* 3. Tactical Overlays & Simulation Pacing */}
+            {(!maximizedCard || maximizedCard === 'overlays') && (
+              <CollapsibleCard
+                title="Overlays & Pacing"
+                badge={`${simSpeed}x`}
+                expanded={maximizedCard === 'overlays' || cardOpen.overlays}
+                maximized={maximizedCard === 'overlays'}
+                onToggleExpand={() => {
+                  setMaximizedCard(null);
+                  setCardOpen(p => ({ ...p, overlays: !p.overlays }));
+                }}
+                onToggleMaximize={() =>
+                  setMaximizedCard(m => (m === 'overlays' ? null : 'overlays'))
+                }
+                theme={theme}
+              >
+                <OverlaysControl
+                  toggles={toggles}
+                  onChangeToggles={setToggles}
+                  simSpeed={simSpeed}
+                  onChangeSpeed={(spd) => {
+                    setSimSpeed(spd);
+                    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+                      wsRef.current.send(JSON.stringify({ cmd: 'speed', value: spd }));
+                    }
+                  }}
+                  theme={theme}
+                />
+              </CollapsibleCard>
+            )}
+          </aside>
+        )}
       </div>
 
       {/* 3. Toast Notifications (top-center so it never overlaps the Cockpit panel) */}
