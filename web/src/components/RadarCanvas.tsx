@@ -1,5 +1,6 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { MousePointer2, Square, ShieldAlert, PlusCircle, Trash2 } from 'lucide-react';
+import { getMilSymbolCanvas } from '../utils/milSymbols';
 import type {
   TacticalUnit, Projectile, Explosion, DamageText,
   TerrainType, ThemeMode, TacticalOverlays, PaintTool, RoeMode
@@ -241,68 +242,37 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
           ctx.strokeStyle = '#f59e0b';
           ctx.lineWidth = 2;
           ctx.beginPath();
-          ctx.arc(cPt.x, cPt.y, 16, 0, Math.PI * 2);
+          ctx.arc(cPt.x, cPt.y, 20, 0, Math.PI * 2);
           ctx.stroke();
         }
 
-        // Unit Symbology
-        ctx.save();
-        ctx.translate(cPt.x, cPt.y);
-        ctx.rotate((u.heading * Math.PI) / 180);
+        // Heading Vector Arrow
+        const hRad = ((u.heading - 90) * Math.PI) / 180;
+        const vecLen = u.domain === 'air' ? 24 : u.domain === 'sea' ? 20 : 16;
+        ctx.strokeStyle = u.team === 'blue' ? '#38bdf8' : '#fb7185';
+        ctx.lineWidth = 1.75;
+        ctx.beginPath();
+        ctx.moveTo(cPt.x, cPt.y);
+        ctx.lineTo(cPt.x + Math.cos(hRad) * vecLen, cPt.y + Math.sin(hRad) * vecLen);
+        ctx.stroke();
 
-        const primaryColor = u.team === 'blue' ? '#0284c7' : '#e11d48';
-        ctx.fillStyle = primaryColor;
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.5;
-
-        if (u.domain === 'air') {
-          // Fighter Jet Chevron
-          ctx.beginPath();
-          ctx.moveTo(0, -11);
-          ctx.lineTo(8, 9);
-          ctx.lineTo(0, 5);
-          ctx.lineTo(-8, 9);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        } else if (u.domain === 'ground') {
-          // Armored Tank Shield
-          ctx.beginPath();
-          ctx.rect(-8, -8, 16, 16);
-          ctx.fill();
-          ctx.stroke();
-          // Cannon barrel
-          ctx.beginPath();
-          ctx.moveTo(0, -8);
-          ctx.lineTo(0, -14);
-          ctx.stroke();
-        } else {
-          // Naval Frigate Wedge
-          ctx.beginPath();
-          ctx.moveTo(0, -14);
-          ctx.lineTo(7, 4);
-          ctx.lineTo(6, 12);
-          ctx.lineTo(-6, 12);
-          ctx.lineTo(-7, 4);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-        }
-        ctx.restore();
+        // NATO APP-6 / MIL-STD-2525 Unit Symbology (via milsymbol)
+        const mil = getMilSymbolCanvas(u, theme, u.domain === 'air' ? 24 : 26);
+        ctx.drawImage(mil.canvas, cPt.x - mil.anchorX, cPt.y - mil.anchorY);
 
         // Label & Health Bar
-        ctx.font = '10px ui-monospace, monospace';
+        ctx.font = 'bold 10px ui-monospace, monospace';
         ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
-        ctx.fillText(u.id, cPt.x + 12, cPt.y - 4);
+        ctx.fillText(u.id, cPt.x + 18, cPt.y - 6);
 
         // Health Bar
-        const barW = 24;
-        const barH = 3;
+        const barW = 28;
+        const barH = 3.5;
         const hpPct = u.health / (u.maxHealth || 100);
-        ctx.fillStyle = 'rgba(0, 0, 0, 0.4)';
-        ctx.fillRect(cPt.x - barW / 2, cPt.y + 12, barW, barH);
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.fillRect(cPt.x - barW / 2, cPt.y + 18, barW, barH);
         ctx.fillStyle = hpPct > 0.5 ? '#10b981' : (hpPct > 0.2 ? '#f59e0b' : '#ef4444');
-        ctx.fillRect(cPt.x - barW / 2, cPt.y + 12, barW * hpPct, barH);
+        ctx.fillRect(cPt.x - barW / 2, cPt.y + 18, barW * hpPct, barH);
       });
 
       // 6. PROJECTILES
@@ -405,7 +375,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         if (u.winchester || (u.ammo <= 0 && u.missiles <= 0)) {
           ctx.fillStyle = '#f59e0b';
           ctx.font = 'bold 9px monospace';
-          ctx.fillText('EMPTY', cPt.x - 14, cPt.y + 24);
+          ctx.fillText('EMPTY', cPt.x - 16, cPt.y + 30);
         }
       });
 
