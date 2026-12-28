@@ -1,6 +1,7 @@
 import React, { useRef, useEffect, useState } from 'react';
 import { MousePointer2, Square, ShieldAlert, PlusCircle, Trash2 } from 'lucide-react';
 import { getMilSymbolCanvas } from '../utils/milSymbols';
+import { MapLibreBasemap, THEATER_PRESETS } from './MapLibreBasemap';
 import type {
   TacticalUnit, Projectile, Explosion, DamageText,
   TerrainType, ThemeMode, TacticalOverlays, PaintTool, RoeMode
@@ -91,70 +92,24 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         y: (yKm / MAP_KM) * height,
       });
 
-      // 1. CLEAR & BACKGROUND FILL
-      if (isLight) {
-        if (mapTerrain === 'desert') ctx.fillStyle = '#f8f1e5';
-        else if (mapTerrain === 'archipelago') ctx.fillStyle = '#e0f2fe';
-        else if (mapTerrain === 'mountain') ctx.fillStyle = '#f1f5f9';
-        else ctx.fillStyle = '#e0f2fe';
-      } else {
-        if (mapTerrain === 'desert') ctx.fillStyle = '#1c130b';
-        else if (mapTerrain === 'archipelago') ctx.fillStyle = '#03142e';
-        else if (mapTerrain === 'mountain') ctx.fillStyle = '#0a101d';
-        else ctx.fillStyle = '#020d24';
-      }
-      ctx.fillRect(0, 0, width, height);
-
-      // 2. TOPOGRAPHIC TERRAIN
+      // 1. CLEAR & BACKGROUND FILL (transparent over MapLibre GL when terrain overlay is on)
       if (toggles.terrain) {
-        if (mapTerrain === 'archipelago') {
-          // Island Landmasses
-          const islands = [
-            { x: 30, y: 35, rx: 14, ry: 9 },
-            { x: 70, y: 25, rx: 12, ry: 8 },
-            { x: 45, y: 70, rx: 16, ry: 10 },
-            { x: 80, y: 75, rx: 10, ry: 7 },
-          ];
-          islands.forEach(isl => {
-            const pt = kmToCanvas(isl.x, isl.y);
-            const rxPix = (isl.rx / MAP_KM) * width;
-            const ryPix = (isl.ry / MAP_KM) * height;
-            ctx.beginPath();
-            ctx.ellipse(pt.x, pt.y, rxPix, ryPix, 0.2, 0, Math.PI * 2);
-            ctx.fillStyle = isLight ? '#bbf7d0' : '#064e3b';
-            ctx.fill();
-            ctx.strokeStyle = isLight ? '#86efac' : '#047857';
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-          });
-        } else if (mapTerrain === 'desert') {
-          // Dunes and Mesas
-          const dunes = [
-            { x: 25, y: 20, r: 15 },
-            { x: 75, y: 40, r: 20 },
-            { x: 35, y: 80, r: 18 },
-          ];
-          dunes.forEach(d => {
-            const pt = kmToCanvas(d.x, d.y);
-            const rPix = (d.r / MAP_KM) * width;
-            ctx.beginPath();
-            ctx.arc(pt.x, pt.y, rPix, 0, Math.PI * 2);
-            ctx.fillStyle = isLight ? '#fed7aa' : '#451a03';
-            ctx.fill();
-          });
-        } else if (mapTerrain === 'mountain') {
-          // Ridge Contour Lines
-          ctx.strokeStyle = isLight ? '#cbd5e1' : '#334155';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(0, height * 0.4);
-          ctx.bezierCurveTo(width * 0.3, height * 0.2, width * 0.7, height * 0.6, width, height * 0.3);
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.moveTo(0, height * 0.7);
-          ctx.bezierCurveTo(width * 0.4, height * 0.5, width * 0.6, height * 0.9, width, height * 0.65);
-          ctx.stroke();
+        ctx.clearRect(0, 0, width, height);
+        ctx.fillStyle = isLight ? 'rgba(241, 245, 249, 0.14)' : 'rgba(2, 13, 36, 0.24)';
+        ctx.fillRect(0, 0, width, height);
+      } else {
+        if (isLight) {
+          if (mapTerrain === 'desert') ctx.fillStyle = '#f8f1e5';
+          else if (mapTerrain === 'archipelago') ctx.fillStyle = '#e0f2fe';
+          else if (mapTerrain === 'mountain') ctx.fillStyle = '#f1f5f9';
+          else ctx.fillStyle = '#e0f2fe';
+        } else {
+          if (mapTerrain === 'desert') ctx.fillStyle = '#1c130b';
+          else if (mapTerrain === 'archipelago') ctx.fillStyle = '#03142e';
+          else if (mapTerrain === 'mountain') ctx.fillStyle = '#0a101d';
+          else ctx.fillStyle = '#020d24';
         }
+        ctx.fillRect(0, 0, width, height);
       }
 
       // 3. MGRS 10 KM TACTICAL GRID
@@ -263,7 +218,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         // Label & Health Bar
         ctx.font = 'bold 10px ui-monospace, monospace';
         ctx.fillStyle = isLight ? '#0f172a' : '#f8fafc';
-        ctx.fillText(u.id, cPt.x + 18, cPt.y - 6);
+        ctx.fillText(u.id, cPt.x + 22, cPt.y - 6);
 
         // Health Bar
         const barW = 28;
@@ -398,8 +353,11 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
     };
   };
 
+  const theater = THEATER_PRESETS[mapTerrain];
+
   return (
     <div className="flex-1 relative flex items-center justify-center overflow-hidden">
+      {toggles.terrain && <MapLibreBasemap terrain={mapTerrain} theme={theme} />}
       <canvas
         ref={canvasRef}
         onMouseDown={(e) => {
@@ -449,7 +407,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
           dragStartRef.current = null;
           dragCurrRef.current = null;
         }}
-        className={`w-full h-full ${
+        className={`relative z-[1] w-full h-full ${
           paintTool === 'select' ? 'cursor-pointer' : paintTool === 'border' || paintTool === 'nfz' ? 'cursor-crosshair' : 'cursor-cell'
         }`}
       />
@@ -507,11 +465,14 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
       }`}>
         <div className="flex items-center justify-between font-bold border-b pb-1 border-slate-200 dark:border-slate-800">
           <span className="text-amber-600 dark:text-amber-400 font-black tracking-wide">
-            MAP: {mapTerrain.toUpperCase()} ({MAP_KM}km)
+            {theater.label} ({MAP_KM}km)
           </span>
           <span className={`text-[10px] ml-3 font-black ${isPlaying ? 'text-emerald-500' : 'text-amber-500'}`}>
             {isPlaying ? '● LIVE' : '⏸ PAUSED'}
           </span>
+        </div>
+        <div className="text-[10px] text-slate-500 dark:text-slate-400">
+          {theater.coordsText} • {toggles.terrain ? 'MapLibre GL' : 'Tactical Grid'}
         </div>
         <div className="flex space-x-4 pt-0.5">
           <div>Blue: <b className="text-sky-600 dark:text-sky-400 text-sm">{blueAlive}</b>/{blueTotal}</div>
