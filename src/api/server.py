@@ -2,7 +2,7 @@
 
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncGenerator
+from typing import Any, AsyncGenerator
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
@@ -73,6 +73,11 @@ def create_app(
     app.include_router(router)
     app.include_router(sim_router)
     app.include_router(data_router)
+
+    @app.get("/favicon.ico", include_in_schema=False)
+    async def favicon() -> Any:
+        from fastapi.responses import Response
+        return Response(status_code=204)
 
     if mount_static:
         dist_dir = Path(__file__).resolve().parent.parent.parent / "web" / "dist"

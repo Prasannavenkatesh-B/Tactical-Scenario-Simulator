@@ -143,24 +143,20 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
         {viewMode === 'radar' && (
-          <div className={`hidden 2xl:flex items-center space-x-1 p-1 rounded-xl border ${
-            isLight ? 'bg-slate-100 border-slate-200' : 'bg-slate-950 border-slate-800'
-          }`}>
+          <select
+            value={mapTerrain}
+            onChange={(e) => onChangeMap(e.target.value as TerrainType)}
+            className={`text-xs font-bold px-2 py-1.5 rounded-lg border outline-none cursor-pointer ${
+              isLight
+                ? 'bg-slate-100 border-slate-300 text-slate-800'
+                : 'bg-slate-950 border-slate-700 text-amber-300'
+            }`}
+            title="Select Terrain Map"
+          >
             {mapOptions.map(m => (
-              <button
-                key={m.id}
-                onClick={() => onChangeMap(m.id)}
-                className={`flex items-center space-x-1 px-2 py-1 rounded-lg text-xs font-bold transition ${
-                  mapTerrain === m.id
-                    ? 'bg-amber-600 text-white shadow-sm'
-                    : (isLight ? 'text-slate-600 hover:bg-slate-200' : 'text-slate-400 hover:bg-slate-800')
-                }`}
-              >
-                {m.icon}
-                <span>{m.label}</span>
-              </button>
+              <option key={m.id} value={m.id}>{m.label}</option>
             ))}
-          </div>
+          </select>
         )}
       </div>
 

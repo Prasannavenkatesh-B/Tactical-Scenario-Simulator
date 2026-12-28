@@ -336,7 +336,11 @@ export function App() {
             if (active) applySnapshot(snap);
           },
           (st) => {
-            if (active) setBackendStatus(st === 'connected' ? 'live' : 'offline');
+            if (!active) return;
+            setBackendStatus(st === 'connected' ? 'live' : 'offline');
+            if (st === 'connected' && wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+              wsRef.current.send(JSON.stringify({ cmd: 'play' }));
+            }
           }
         );
         wsRef.current = ws;
@@ -687,33 +691,31 @@ export function App() {
             />
 
             {/* Quick Unit Selector Floating Strip */}
-            <div className={`absolute bottom-4 left-1/2 -translate-x-1/2 rounded-xl px-3 py-2 flex items-center space-x-2 z-10 shadow-2xl border max-w-[90%] overflow-x-auto ${
+            <div className={`absolute bottom-3 left-3 right-3 mx-auto w-fit max-w-[96%] rounded-xl px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-1.5 z-10 shadow-2xl border ${
               isLight ? 'bg-white/95 border-slate-300' : 'bg-slate-900/95 border-slate-800'
             }`}>
               <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider mr-1 shrink-0">
-                ACTIVE VEHICLE:
+                UNIT:
               </span>
-              <div className="flex space-x-1.5 shrink-0">
-                {entitiesRef.current.filter(u => u.team === 'blue').map(u => {
-                  const isSel = (u.id === selectedUnitId);
-                  return (
-                    <button
-                      key={u.id}
-                      onClick={() => setSelectedUnitId(u.id)}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center space-x-1 shrink-0 ${
-                        isSel
-                          ? 'bg-amber-500 text-slate-950 font-black shadow'
-                          : (isLight ? 'bg-slate-100 text-slate-700 hover:bg-slate-200' : 'bg-slate-800 text-slate-300 hover:bg-slate-700')
-                      }`}
-                    >
-                      {u.domain === 'air' && <Plane className="w-3.5 h-3.5" />}
-                      {u.domain === 'ground' && <Shield className="w-3.5 h-3.5" />}
-                      {u.domain === 'sea' && <Ship className="w-3.5 h-3.5" />}
-                      <span>{u.id}</span>
-                    </button>
-                  );
-                })}
-              </div>
+              {entitiesRef.current.filter(u => u.team === 'blue').map(u => {
+                const isSel = (u.id === selectedUnitId);
+                return (
+                  <button
+                    key={u.id}
+                    onClick={() => setSelectedUnitId(u.id)}
+                    className={`px-2 py-1 rounded-lg text-[11px] font-bold transition flex items-center space-x-1 shrink-0 ${
+                      isSel
+                        ? 'bg-amber-500 text-slate-950 font-black shadow'
+                        : (isLight ? 'bg-slate-100 text-slate-700 hover:bg-slate-200' : 'bg-slate-800 text-slate-300 hover:bg-slate-700')
+                    }`}
+                  >
+                    {u.domain === 'air' && <Plane className="w-3 h-3" />}
+                    {u.domain === 'ground' && <Shield className="w-3 h-3" />}
+                    {u.domain === 'sea' && <Ship className="w-3 h-3" />}
+                    <span>{u.id}</span>
+                  </button>
+                );
+              })}
             </div>
           </>
         ) : (
@@ -756,11 +758,11 @@ export function App() {
         </aside>
       </div>
 
-      {/* 3. Toast Notifications */}
-      <div className={`fixed top-16 right-6 pointer-events-none transition-all duration-300 rounded-xl px-4 py-2.5 text-xs font-mono z-50 shadow-2xl border-2 border-amber-500 flex items-center space-x-2 ${
+      {/* 3. Toast Notifications (top-center so it never overlaps the Cockpit panel) */}
+      <div className={`fixed top-16 left-1/2 -translate-x-1/2 pointer-events-none transition-all duration-300 rounded-xl px-4 py-2 text-xs font-mono z-50 shadow-2xl border border-amber-500/80 flex items-center space-x-2 ${
         toast.visible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-2'
-      } ${isLight ? 'bg-white text-slate-900' : 'bg-slate-900 text-amber-200'}`}>
-        <Bell className="w-4 h-4 text-amber-500 shrink-0" />
+      } ${isLight ? 'bg-white/95 text-slate-900' : 'bg-slate-900/95 text-amber-200'}`}>
+        <Bell className="w-3.5 h-3.5 text-amber-500 shrink-0" />
         <span>{toast.text}</span>
       </div>
 
