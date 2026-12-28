@@ -21,6 +21,7 @@ interface RadarCanvasProps {
   redTotal: number;
   mapSizeKm?: number;
   roeMode?: RoeMode;
+  isPlaying?: boolean;
   paintTool?: PaintTool;
   onChangePaintTool?: (tool: PaintTool) => void;
   borderPolygon?: [number, number][] | null;
@@ -47,6 +48,7 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
   redTotal,
   mapSizeKm = 100.0,
   roeMode = 'war',
+  isPlaying = true,
   paintTool = 'select',
   onChangePaintTool,
   borderPolygon = null,
@@ -477,8 +479,20 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
           dragStartRef.current = null;
           dragCurrRef.current = null;
         }}
-        className="w-full h-full cursor-crosshair"
+        className={`w-full h-full ${
+          paintTool === 'select' ? 'cursor-pointer' : paintTool === 'border' || paintTool === 'nfz' ? 'cursor-crosshair' : 'cursor-cell'
+        }`}
       />
+
+      {/* Active Paint Tool Hint Pill */}
+      {paintTool !== 'select' && (
+        <div className="absolute top-16 right-4 z-10 px-2.5 py-1 rounded-lg bg-sky-600/90 text-white text-[10px] font-bold shadow-lg pointer-events-none">
+          {paintTool === 'border' && 'Drag rectangle to set Border polygon'}
+          {paintTool === 'nfz' && 'Drag rectangle to add No-Fly Zone'}
+          {paintTool === 'deploy_blue' && 'Click map to deploy Blue Air AC1'}
+          {paintTool === 'deploy_red' && 'Click map to deploy Red Air AC1'}
+        </div>
+      )}
 
       {/* TSS Mission Painting Toolbar (Top Right of Canvas) */}
       {onChangePaintTool && (
@@ -525,7 +539,9 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
           <span className="text-amber-600 dark:text-amber-400 font-black tracking-wide">
             MAP: {mapTerrain.toUpperCase()} ({MAP_KM}km)
           </span>
-          <span className="text-emerald-500 text-[10px] ml-3">● LIVE</span>
+          <span className={`text-[10px] ml-3 font-black ${isPlaying ? 'text-emerald-500' : 'text-amber-500'}`}>
+            {isPlaying ? '● LIVE' : '⏸ PAUSED'}
+          </span>
         </div>
         <div className="flex space-x-4 pt-0.5">
           <div>Blue: <b className="text-sky-600 dark:text-sky-400 text-sm">{blueAlive}</b>/{blueTotal}</div>

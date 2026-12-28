@@ -88,6 +88,11 @@ export function App() {
     }, 1800);
   }, []);
 
+  // Sync Tailwind v4 `.dark` class with React theme toggle
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+  }, [theme]);
+
   // Initialize Fleet based on composition & terrain
   const initFleet = useCallback((config: FleetConfig, terrain: TerrainType) => {
     projectilesRef.current = [];
@@ -645,6 +650,7 @@ export function App() {
               redTotal={redTotal}
               mapSizeKm={mapSizeKm}
               roeMode={roeMode}
+              isPlaying={isPlaying}
               paintTool={paintTool}
               onChangePaintTool={setPaintTool}
               borderPolygon={borderPolygon}
@@ -698,32 +704,70 @@ export function App() {
               }}
             />
 
-            {/* Quick Unit Selector Floating Strip */}
-            <div className={`absolute bottom-3 left-3 right-3 mx-auto w-fit max-w-[96%] rounded-xl px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-1.5 z-10 shadow-2xl border ${
+            {/* Quick Unit Selector Floating Strip (Blue | Red with live HP dots) */}
+            <div className={`absolute bottom-3 left-3 right-3 mx-auto w-fit max-w-[96%] rounded-xl px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-1.5 z-10 shadow-2xl border backdrop-blur-sm ${
               isLight ? 'bg-white/95 border-slate-300' : 'bg-slate-900/95 border-slate-800'
             }`}>
-              <span className="text-[10px] font-black text-slate-400 uppercase tracking-wider mr-1 shrink-0">
-                UNIT:
+              <span className="text-[10px] font-black text-sky-500 uppercase tracking-wider mr-0.5 shrink-0">
+                BLUE:
               </span>
               {entitiesRef.current.filter(u => u.team === 'blue').map(u => {
                 const isSel = (u.id === selectedUnitId);
+                const hpPct = u.health / (u.maxHealth || 100);
+                const dotCls = u.health <= 0 ? 'bg-slate-400' : hpPct > 0.5 ? 'bg-emerald-500' : hpPct > 0.2 ? 'bg-amber-500' : 'bg-rose-500';
                 return (
                   <button
                     key={u.id}
                     onClick={() => setSelectedUnitId(u.id)}
-                    className={`px-2 py-1 rounded-lg text-[11px] font-bold transition flex items-center space-x-1 shrink-0 ${
+                    className={`px-2 py-1 rounded-lg text-[10px] font-bold transition flex items-center space-x-1 shrink-0 ${
+                      u.health <= 0 ? 'opacity-50 line-through' : ''
+                    } ${
                       isSel
                         ? 'bg-amber-500 text-slate-950 font-black shadow'
                         : (isLight ? 'bg-slate-100 text-slate-700 hover:bg-slate-200' : 'bg-slate-800 text-slate-300 hover:bg-slate-700')
                     }`}
                   >
+                    <span className={`w-1.5 h-1.5 rounded-full ${dotCls}`} />
                     {u.domain === 'air' && <Plane className="w-3 h-3" />}
                     {u.domain === 'ground' && <Shield className="w-3 h-3" />}
                     {u.domain === 'sea' && <Ship className="w-3 h-3" />}
-                    <span>{u.id}</span>
+                    <span>{u.id.replace('blue_', '')}</span>
                   </button>
                 );
               })}
+
+              {entitiesRef.current.some(u => u.team === 'red') && (
+                <>
+                  <span className="w-px h-4 bg-slate-300 dark:bg-slate-700 mx-0.5" />
+                  <span className="text-[10px] font-black text-rose-500 uppercase tracking-wider mr-0.5 shrink-0">
+                    RED:
+                  </span>
+                  {entitiesRef.current.filter(u => u.team === 'red').map(u => {
+                    const isSel = (u.id === selectedUnitId);
+                    const hpPct = u.health / (u.maxHealth || 100);
+                    const dotCls = u.health <= 0 ? 'bg-slate-400' : hpPct > 0.5 ? 'bg-emerald-500' : hpPct > 0.2 ? 'bg-amber-500' : 'bg-rose-500';
+                    return (
+                      <button
+                        key={u.id}
+                        onClick={() => setSelectedUnitId(u.id)}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold transition flex items-center space-x-1 shrink-0 ${
+                          u.health <= 0 ? 'opacity-50 line-through' : ''
+                        } ${
+                          isSel
+                            ? 'bg-rose-600 text-white font-black shadow'
+                            : (isLight ? 'bg-rose-50 text-rose-700 hover:bg-rose-100' : 'bg-rose-950/50 text-rose-300 hover:bg-rose-900/60')
+                        }`}
+                      >
+                        <span className={`w-1.5 h-1.5 rounded-full ${dotCls}`} />
+                        {u.domain === 'air' && <Plane className="w-3 h-3" />}
+                        {u.domain === 'ground' && <Shield className="w-3 h-3" />}
+                        {u.domain === 'sea' && <Ship className="w-3 h-3" />}
+                        <span>{u.id.replace('red_', '')}</span>
+                      </button>
+                    );
+                  })}
+                </>
+              )}
             </div>
           </div>
         ) : (
@@ -813,7 +857,13 @@ export function App() {
             {/* 1. Fighter Cockpit / Turret / Helm */}
             {(!maximizedCard || maximizedCard === 'cockpit') && (
               <CollapsibleCard
-                title="Fighter Cockpit"
+                title={
+                  activeUnit?.domain === 'ground'
+                    ? 'Air Defense Deck'
+                    : activeUnit?.domain === 'sea'
+                      ? 'Warship Helm'
+                      : 'Fighter Cockpit'
+                }
                 badge={activeUnit?.id}
                 expanded={maximizedCard === 'cockpit' || cardOpen.cockpit}
                 maximized={maximizedCard === 'cockpit'}
@@ -833,6 +883,7 @@ export function App() {
                   onFireWeapon={fireWeapon}
                   onSteer={steerManual}
                   theme={theme}
+                  embedded
                 />
               </CollapsibleCard>
             )}
@@ -841,7 +892,7 @@ export function App() {
             {(!maximizedCard || maximizedCard === 'telemetry') && (
               <CollapsibleCard
                 title="Telemetry Inspector"
-                badge={activeUnit ? `${Math.round(activeUnit.health)}%` : undefined}
+                badge={activeUnit ? (activeUnit.health <= 0 ? 'KIA' : `${Math.round(activeUnit.health)}%`) : undefined}
                 expanded={maximizedCard === 'telemetry' || cardOpen.telemetry}
                 maximized={maximizedCard === 'telemetry'}
                 onToggleExpand={() => {
@@ -853,7 +904,7 @@ export function App() {
                 }
                 theme={theme}
               >
-                <TelemetryInspector key={hudTick} unit={activeUnit} theme={theme} />
+                <TelemetryInspector key={hudTick} unit={activeUnit} theme={theme} embedded />
               </CollapsibleCard>
             )}
 
@@ -884,6 +935,7 @@ export function App() {
                     }
                   }}
                   theme={theme}
+                  embedded
                 />
               </CollapsibleCard>
             )}

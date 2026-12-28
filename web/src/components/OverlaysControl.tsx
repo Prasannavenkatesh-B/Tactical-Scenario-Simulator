@@ -8,6 +8,7 @@ interface OverlaysControlProps {
   simSpeed: number;
   onChangeSpeed: (speed: number) => void;
   theme: ThemeMode;
+  embedded?: boolean;
 }
 
 export const OverlaysControl: React.FC<OverlaysControlProps> = ({
@@ -16,6 +17,7 @@ export const OverlaysControl: React.FC<OverlaysControlProps> = ({
   simSpeed,
   onChangeSpeed,
   theme,
+  embedded = false,
 }) => {
   const isLight = theme === 'light';
   const cardBg = isLight ? 'bg-white border-slate-200 shadow-sm' : 'bg-slate-950 border-slate-800';
@@ -29,10 +31,10 @@ export const OverlaysControl: React.FC<OverlaysControlProps> = ({
   ];
 
   return (
-    <div className="space-y-3">
+    <div className={embedded ? 'p-3 space-y-3' : 'space-y-3'}>
       {/* Overlays */}
-      <div className={`border rounded-xl p-3.5 space-y-2.5 ${cardBg}`}>
-        <h3 className="text-xs font-black uppercase tracking-wider text-slate-400 mb-2">
+      <div className={embedded ? 'space-y-2' : `border rounded-xl p-3.5 space-y-2.5 ${cardBg}`}>
+        <h3 className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
           Tactical Overlays
         </h3>
         <div className="space-y-2">
@@ -57,10 +59,10 @@ export const OverlaysControl: React.FC<OverlaysControlProps> = ({
       </div>
 
       {/* Speed Pacing */}
-      <div className={`border rounded-xl p-3.5 ${cardBg}`}>
-        <div className="flex items-center space-x-1.5 mb-2.5">
+      <div className={embedded ? 'pt-2.5 border-t border-slate-200 dark:border-slate-800' : `border rounded-xl p-3.5 ${cardBg}`}>
+        <div className="flex items-center space-x-1.5 mb-2">
           <Zap className="w-3.5 h-3.5 text-amber-500" />
-          <h3 className="text-xs font-black uppercase tracking-wider text-slate-400">
+          <h3 className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-400">
             Simulation Pacing
           </h3>
         </div>

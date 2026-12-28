@@ -5,6 +5,7 @@ import type { TacticalUnit, ThemeMode, WeaponStore } from '../types/tactical';
 interface TelemetryInspectorProps {
   unit: TacticalUnit | undefined;
   theme: ThemeMode;
+  embedded?: boolean;
 }
 
 function getFallbackWeapons(unit: TacticalUnit): WeaponStore[] {
@@ -74,7 +75,7 @@ function getFallbackWeapons(unit: TacticalUnit): WeaponStore[] {
   ];
 }
 
-export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({ unit, theme }) => {
+export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({ unit, theme, embedded = false }) => {
   const isLight = theme === 'light';
   const cardBg = isLight ? 'bg-white border-slate-200 shadow-sm' : 'bg-slate-950 border-slate-800';
   const textMuted = isLight ? 'text-slate-500' : 'text-slate-400';
@@ -88,25 +89,33 @@ export const TelemetryInspector: React.FC<TelemetryInspectorProps> = ({ unit, th
   }
 
   const healthPct = Math.round((unit.health / (unit.maxHealth || 100)) * 100);
+  const isDestroyed = unit.health <= 0;
   const weapons = unit.weapons && unit.weapons.length > 0 ? unit.weapons : getFallbackWeapons(unit);
   const isWinchester = unit.winchester ?? weapons.every(w => w.ammo <= 0);
 
   return (
-    <div className={`border rounded-xl p-3.5 space-y-3 ${cardBg}`}>
+    <div className={embedded ? 'p-3 space-y-2.5' : `border rounded-xl p-3.5 space-y-3 ${cardBg}`}>
       <div className="flex items-center justify-between border-b pb-2 border-slate-200 dark:border-slate-800">
         <div className="flex items-center space-x-1.5">
           <Navigation className="w-3.5 h-3.5 text-sky-500" />
-          <h3 className="text-xs font-black uppercase tracking-wider text-sky-500">
-            Telemetry Inspector
+          <h3 className="text-xs font-black uppercase tracking-wider text-sky-600 dark:text-sky-400">
+            {unit.id}
           </h3>
         </div>
-        <span className={`text-[10px] px-2 py-0.5 rounded font-black tracking-wider ${
-          unit.team === 'blue'
-            ? 'bg-sky-500/20 text-sky-600 dark:text-sky-300'
-            : 'bg-rose-500/20 text-rose-600 dark:text-rose-300'
-        }`}>
-          {unit.team.toUpperCase()} FORCE
-        </span>
+        <div className="flex items-center gap-1.5">
+          {isDestroyed && (
+            <span className="text-[10px] px-1.5 py-0.5 rounded font-black tracking-wider bg-rose-500 text-white">
+              KIA
+            </span>
+          )}
+          <span className={`text-[10px] px-2 py-0.5 rounded font-black tracking-wider ${
+            unit.team === 'blue'
+              ? 'bg-sky-500/20 text-sky-700 dark:text-sky-300'
+              : 'bg-rose-500/20 text-rose-700 dark:text-rose-300'
+          }`}>
+            {unit.team.toUpperCase()} FORCE
+          </span>
+        </div>
       </div>
 
       <div className={`text-xs font-mono space-y-1.5 ${isLight ? 'text-slate-700' : 'text-slate-300'}`}>
