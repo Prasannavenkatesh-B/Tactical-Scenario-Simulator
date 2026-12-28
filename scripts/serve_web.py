@@ -1,17 +1,21 @@
-"""High-reliability launcher for the DRDO Tactical C4ISR React Console."""
+"""Unified launcher for the DRDO Tactical C4ISR Console (FastAPI + WebSocket + React)."""
 
-import functools
-import http.server
 import socket
-import socketserver
 import sys
 import threading
 import time
 import webbrowser
 from pathlib import Path
 
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
-def find_free_port(preferred_ports=(8000, 8088, 5173, 3000, 8888)):
+import uvicorn  # noqa: E402
+from src.api.server import create_app  # noqa: E402
+
+
+def find_free_port(preferred_ports=(8000, 8088, 5173, 3000, 8888)) -> int:
     for port in preferred_ports:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
             try:
@@ -24,44 +28,32 @@ def find_free_port(preferred_ports=(8000, 8088, 5173, 3000, 8888)):
         return s.getsockname()[1]
 
 
-def main():
-    repo_root = Path(__file__).resolve().parent.parent
-    dist_dir = repo_root / "web" / "dist"
-
+def main() -> None:
+    dist_dir = ROOT / "web" / "dist"
     if not dist_dir.exists() or not (dist_dir / "index.html").exists():
-        print(f"[!] Error: Web build directory not found at {dist_dir}")
-        print("[!] Please run 'npm run build' inside the web directory.")
-        sys.exit(1)
+        print(f"[!] Warning: Web build directory not found at {dist_dir}")
+        print("[!] Run 'npm run build' inside the web directory to enable the UI.")
 
     port = find_free_port()
-    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(dist_dir))
-
     url = f"http://127.0.0.1:{port}/"
+    app = create_app(mount_static=True)
 
     print("=" * 68)
-    print("   DRDO TACTICAL C4ISR CONSOLE - REACT 19 + TYPESCRIPT + RECHARTS")
+    print("  DRDO TACTICAL C4ISR CONSOLE — LIVE FASTAPI + WEBSOCKET + REACT 19")
     print("=" * 68)
-    print(f"[*] Serving Directory : {dist_dir}")
-    print(f"[*] Server Address    : {url}")
-    print("[*] Analytics Engine  : Recharts 3.10.1 (Win Rate & Latency Dashboards)")
-    print("[*] Vector Icons      : Lucide React (lucide-react)")
-    print("[*] AI Curriculum     : Stage A+B (6,000 Iterations / 100% Win Rate)")
+    print(f"[*] Serving UI & API  : {url}")
+    print(f"[*] OpenAPI Docs      : {url}docs")
+    print(f"[*] Live Sim WS       : ws://127.0.0.1:{port}/ws/sim/{{session_id}}")
+    print("[*] Features          : Border/NFZ Painter | War/Peace ROE | AAR")
     print("=" * 68)
-    print(f"[+] Opening browser automatically at {url} ...")
-    print("[+] Press [Ctrl + C] in this window to stop the server.")
-    print("=" * 68)
+    print("[+] Press [Ctrl + C] to stop the server.")
 
-    def open_browser():
-        time.sleep(0.5)
+    def open_browser() -> None:
+        time.sleep(1.0)
         webbrowser.open(url)
 
     threading.Thread(target=open_browser, daemon=True).start()
-
-    with socketserver.TCPServer(("127.0.0.1", port), handler) as httpd:
-        try:
-            httpd.serve_forever()
-        except KeyboardInterrupt:
-            print("\n[*] Server shutdown cleanly.")
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="info")
 
 
 if __name__ == "__main__":

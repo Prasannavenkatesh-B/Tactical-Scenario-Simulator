@@ -148,12 +148,14 @@ class Sidebar:
         if selected_id and selected_id in self.state.entities:
             ent = self.state.entities[selected_id]
             health_val = getattr(ent, "health", 100.0 if ent.is_alive() else 0.0)
+            ammo_parts = [f"{wt.value}={qty}" for wt, qty in ent.ammo.items() if qty > 0]
+            ammo_line = f"Arms: {' | '.join(ammo_parts)}" if ammo_parts else "Arms: WINCHESTER (Empty)"
             lines = [
                 f"ID: {ent.entity_id} | Team: {ent.team.value} | Domain: {ent.domain.value}",
                 f"Status: {ent.status.value} | Health: {float(health_val):.0f}%",
                 f"Pos: X={ent.position[0]:.2f}, Y={ent.position[1]:.2f}, Z={ent.position[2]:.2f} km",
                 f"Speed: {ent.speed:.1f} km/h | Heading: {math.degrees(ent.heading):.1f}°",
-                f"Ammo: Cannon={ent.ammo.get(WeaponType.CANNON, 0)} Rocket={ent.ammo.get(WeaponType.ROCKET, 0)}",
+                ammo_line,
             ]
             for li, line in enumerate(lines):
                 line_surf = self.font.render(line, True, TEXT_COLOR)
@@ -244,6 +246,26 @@ class Sidebar:
             self.click_regions.append((row_rect, act, None))
             cur_y += 22
 
+        cur_y += 6
+        # War / Peace / Escalation ROE quick-selector
+        cur_roe = getattr(self.state.env, "roe_mode", "war")
+        roe_lbl = self.small_font.render("ROE Mode:", True, TEXT_MUTED_COLOR)
+        self.screen.blit(roe_lbl, (cur_x, cur_y))
+        cur_y += 14
+        roe_w = (content_w - 12) // 3
+        for idx, (lbl, mode_val, col) in enumerate([
+            ("PEACE", "peace_patrol", (25, 135, 84)),
+            ("ESC", "escalation", (200, 125, 20)),
+            ("WAR", "war", (180, 40, 50)),
+        ]):
+            rr = pygame.Rect(cur_x + idx * (roe_w + 6), cur_y, roe_w, 22)
+            active = cur_roe == mode_val
+            pygame.draw.rect(self.screen, col if active else BUTTON_BG_COLOR, rr, border_radius=3)
+            pygame.draw.rect(self.screen, HIGHLIGHT_COLOR if active else BORDER_COLOR, rr, 1, border_radius=3)
+            rs = self.small_font.render(lbl, True, TEXT_COLOR)
+            self.screen.blit(rs, rs.get_rect(center=rr.center))
+            self.click_regions.append((rr, "set_roe", mode_val))
+
     def _render_section_header(self, text: str, x: int, y: int, width: int) -> int:
         """Render consistent sub-header styling."""
         head_surf = self.title_font.render(text, True, ACCENT_COLOR)
@@ -322,6 +344,11 @@ class Sidebar:
 
                 elif action == "toggle_labels":
                     self.state.show_labels = not self.state.show_labels
+                    return True
+
+                elif action == "set_roe":
+                    self.state.env.roe_mode = str(param)
+                    self.state.scenario_config.roe_mode = str(param)
                     return True
 
         return True

@@ -63,3 +63,34 @@ class SchemaManager:
                 row = conn.execute("SELECT 1 FROM schema_version WHERE version = 1;").fetchone()
                 if not row:
                     conn.execute("INSERT INTO schema_version (version) VALUES (1);")
+
+        # Idempotent additive upgrades for existing v1 databases (preserves v1 compatibility)
+        with self.db.transaction() as conn:
+            cols = {r[1] for r in conn.execute("PRAGMA table_info(scenarios);").fetchall()}
+            if "roe_mode" not in cols:
+                conn.execute("ALTER TABLE scenarios ADD COLUMN roe_mode TEXT DEFAULT 'war';")
+            if "border_polygon_json" not in cols:
+                conn.execute("ALTER TABLE scenarios ADD COLUMN border_polygon_json TEXT;")
+            if "nfz_polygons_json" not in cols:
+                conn.execute("ALTER TABLE scenarios ADD COLUMN nfz_polygons_json TEXT;")
+
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS episode_replays (
+                    replay_id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    scenario_id INTEGER,
+                    scenario_name TEXT NOT NULL DEFAULT 'Live Scenario',
+                    seed INTEGER NOT NULL DEFAULT 0,
+                    roe_mode TEXT NOT NULL DEFAULT 'war',
+                    winner TEXT,
+                    total_steps INTEGER NOT NULL,
+                    summary_json TEXT NOT NULL,
+                    frames_blob BLOB NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY (scenario_id) REFERENCES scenarios(scenario_id) ON DELETE SET NULL
+                );
+                """
+            )
+            conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_replays_created ON episode_replays(created_at);"
+            )

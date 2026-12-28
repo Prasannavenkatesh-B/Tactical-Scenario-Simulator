@@ -16,7 +16,7 @@ class ScenarioRepository:
         self.db = db
 
     def _parse_row(self, row: dict[str, Any] | None) -> dict[str, Any] | None:
-        """Parse JSON entity strings in scenario row."""
+        """Parse JSON entity and polygon strings in scenario row."""
         if row is None:
             return None
         res = dict(row)
@@ -24,6 +24,12 @@ class ScenarioRepository:
             res["blue_entities"] = json.loads(res["blue_entities"])
         if isinstance(res.get("red_entities"), str):
             res["red_entities"] = json.loads(res["red_entities"])
+
+        border_raw = res.get("border_polygon_json")
+        res["border_polygon"] = json.loads(border_raw) if isinstance(border_raw, str) and border_raw else None
+        nfz_raw = res.get("nfz_polygons_json")
+        res["nfz_polygons"] = json.loads(nfz_raw) if isinstance(nfz_raw, str) and nfz_raw else []
+        res["roe_mode"] = res.get("roe_mode") or "war"
         return res
 
     def create(
@@ -36,17 +42,36 @@ class ScenarioRepository:
         red_entities: list[dict[str, Any]],
         weather: str = "clear",
         notes: str = "",
+        roe_mode: str = "war",
+        border_polygon: list[list[float]] | None = None,
+        nfz_polygons: list[list[list[float]]] | None = None,
     ) -> int:
         """Create a new scenario record in the database."""
         blue_json = json.dumps(blue_entities, separators=JSON_SEPARATORS, default=str)
         red_json = json.dumps(red_entities, separators=JSON_SEPARATORS, default=str)
+        border_json = json.dumps(border_polygon, separators=JSON_SEPARATORS) if border_polygon else None
+        nfz_json = json.dumps(nfz_polygons, separators=JSON_SEPARATORS) if nfz_polygons else None
 
         query = """
         INSERT INTO scenarios (
-            name, level, map_size_km, episode_horizon, weather, blue_entities, red_entities, notes
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
+            name, level, map_size_km, episode_horizon, weather,
+            roe_mode, border_polygon_json, nfz_polygons_json,
+            blue_entities, red_entities, notes
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
         """
-        params = (name, level, float(map_size_km), int(episode_horizon), weather, blue_json, red_json, notes)
+        params = (
+            name,
+            level,
+            float(map_size_km),
+            int(episode_horizon),
+            weather,
+            roe_mode,
+            border_json,
+            nfz_json,
+            blue_json,
+            red_json,
+            notes,
+        )
         return self.db.execute(query, params)
 
     def get(self, scenario_id: int) -> dict[str, Any] | None:
@@ -60,6 +85,21 @@ class ScenarioRepository:
         query = "SELECT * FROM scenarios WHERE name = ?;"
         row = self.db.fetch_one(query, (name,))
         return self._parse_row(row)
+
+    def list_all(self, level: int | None = None, roe_mode: str | None = None) -> list[dict[str, Any]]:
+        """List stored scenarios with optional level and ROE mode filters."""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if level is not None:
+            clauses.append("level = ?")
+            params.append(int(level))
+        if roe_mode:
+            clauses.append("roe_mode = ?")
+            params.append(roe_mode)
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        query = f"SELECT * FROM scenarios {where_sql} ORDER BY scenario_id ASC;"
+        rows = self.db.fetch_all(query, tuple(params))
+        return [self._parse_row(r) for r in rows if r is not None]  # type: ignore
 
     def list_by_level(self, level: int) -> list[dict[str, Any]]:
         """List all scenarios matching a specific curriculum level."""
@@ -76,7 +116,13 @@ class ScenarioRepository:
         params = []
 
         for key, val in kwargs.items():
-            if key in ("blue_entities", "red_entities") and isinstance(val, (list, dict)):
+            if key == "border_polygon":
+                key = "border_polygon_json"
+                val = json.dumps(val, separators=JSON_SEPARATORS) if val is not None else None
+            elif key == "nfz_polygons":
+                key = "nfz_polygons_json"
+                val = json.dumps(val, separators=JSON_SEPARATORS) if val is not None else None
+            elif key in ("blue_entities", "red_entities") and isinstance(val, (list, dict)):
                 val = json.dumps(val, separators=JSON_SEPARATORS, default=str)
             set_clauses.append(f"{key} = ?")
             params.append(val)

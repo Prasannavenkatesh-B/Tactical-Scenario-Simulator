@@ -1,7 +1,8 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
+import { MousePointer2, Square, ShieldAlert, PlusCircle, Trash2 } from 'lucide-react';
 import type {
   TacticalUnit, Projectile, Explosion, DamageText,
-  TerrainType, ThemeMode, TacticalOverlays
+  TerrainType, ThemeMode, TacticalOverlays, PaintTool, RoeMode
 } from '../types/tactical';
 
 interface RadarCanvasProps {
@@ -18,6 +19,16 @@ interface RadarCanvasProps {
   blueTotal: number;
   redAlive: number;
   redTotal: number;
+  mapSizeKm?: number;
+  roeMode?: RoeMode;
+  paintTool?: PaintTool;
+  onChangePaintTool?: (tool: PaintTool) => void;
+  borderPolygon?: [number, number][] | null;
+  nfzPolygons?: [number, number][][];
+  onDrawBorder?: (poly: [number, number][]) => void;
+  onAddNfz?: (poly: [number, number][]) => void;
+  onClearZones?: () => void;
+  onDeployUnit?: (team: 'blue' | 'red', xKm: number, yKm: number) => void;
 }
 
 export const RadarCanvas: React.FC<RadarCanvasProps> = ({
@@ -34,9 +45,22 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
   blueTotal,
   redAlive,
   redTotal,
+  mapSizeKm = 100.0,
+  roeMode = 'war',
+  paintTool = 'select',
+  onChangePaintTool,
+  borderPolygon = null,
+  nfzPolygons = [],
+  onDrawBorder,
+  onAddNfz,
+  onClearZones,
+  onDeployUnit,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const MAP_KM = 100.0;
+  const dragStartRef = useRef<{ xKm: number; yKm: number } | null>(null);
+  const dragCurrRef = useRef<{ xKm: number; yKm: number } | null>(null);
+  const [, setTick] = useState(0);
+  const MAP_KM = mapSizeKm;
   const isLight = theme === 'light';
 
   useEffect(() => {
@@ -313,38 +337,185 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
         ctx.fillText(dt.text, cPt.x - 12, cPt.y);
       });
 
+      // Custom Painted Gaming Area Border Polygon
+      if (borderPolygon && borderPolygon.length >= 3) {
+        ctx.save();
+        ctx.beginPath();
+        borderPolygon.forEach(([px, py], i) => {
+          const pt = kmToCanvas(px, py);
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        });
+        ctx.closePath();
+        ctx.strokeStyle = '#06b6d4';
+        ctx.lineWidth = 2.5;
+        ctx.setLineDash([8, 6]);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Painted No-Fly Zone (NFZ) Exclusion Polygons
+      nfzPolygons.forEach(poly => {
+        if (poly.length < 3) return;
+        ctx.save();
+        ctx.beginPath();
+        poly.forEach(([px, py], i) => {
+          const pt = kmToCanvas(px, py);
+          if (i === 0) ctx.moveTo(pt.x, pt.y);
+          else ctx.lineTo(pt.x, pt.y);
+        });
+        ctx.closePath();
+        ctx.fillStyle = 'rgba(244, 63, 94, 0.16)';
+        ctx.fill();
+        ctx.strokeStyle = '#f43f5e';
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([5, 4]);
+        ctx.stroke();
+        const pt0 = kmToCanvas(poly[0][0], poly[0][1]);
+        ctx.fillStyle = '#fb7185';
+        ctx.font = 'bold 10px monospace';
+        ctx.fillText('NFZ', pt0.x + 6, pt0.y + 12);
+        ctx.restore();
+      });
+
+      // Active Drag Rectangle Preview for Border / NFZ marking
+      if (dragStartRef.current && dragCurrRef.current && (paintTool === 'border' || paintTool === 'nfz')) {
+        const p1 = kmToCanvas(dragStartRef.current.xKm, dragStartRef.current.yKm);
+        const p2 = kmToCanvas(dragCurrRef.current.xKm, dragCurrRef.current.yKm);
+        ctx.save();
+        ctx.strokeStyle = paintTool === 'border' ? '#06b6d4' : '#f43f5e';
+        ctx.fillStyle = paintTool === 'border' ? 'rgba(6, 182, 212, 0.10)' : 'rgba(244, 63, 94, 0.18)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 4]);
+        const rx = Math.min(p1.x, p2.x);
+        const ry = Math.min(p1.y, p2.y);
+        const rw = Math.abs(p2.x - p1.x);
+        const rh = Math.abs(p2.y - p1.y);
+        ctx.fillRect(rx, ry, rw, rh);
+        ctx.strokeRect(rx, ry, rw, rh);
+        ctx.restore();
+      }
+
+      // Ordnance Pips & WINCHESTER markers under alive units
+      entitiesRef.current.forEach(u => {
+        if (u.health <= 0) return;
+        const cPt = kmToCanvas(u.x, u.y);
+        if (u.winchester || (u.ammo <= 0 && u.missiles <= 0)) {
+          ctx.fillStyle = '#f59e0b';
+          ctx.font = 'bold 9px monospace';
+          ctx.fillText('EMPTY', cPt.x - 14, cPt.y + 24);
+        }
+      });
+
       animationFrameId = requestAnimationFrame(render);
     };
 
     animationFrameId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(animationFrameId);
-  }, [mapTerrain, theme, toggles, selectedUnitId]);
+  }, [mapTerrain, theme, toggles, selectedUnitId, MAP_KM, borderPolygon, nfzPolygons, paintTool]);
+
+  const toWorldKm = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return { xKm: 0, yKm: 0 };
+    const rect = canvas.getBoundingClientRect();
+    const cx = e.clientX - rect.left;
+    const cy = e.clientY - rect.top;
+    return {
+      xKm: Math.max(0, Math.min(MAP_KM, (cx / rect.width) * MAP_KM)),
+      yKm: Math.max(0, Math.min(MAP_KM, (cy / rect.height) * MAP_KM)),
+    };
+  };
 
   return (
     <div className="flex-1 relative flex items-center justify-center overflow-hidden">
       <canvas
         ref={canvasRef}
-        onClick={(e) => {
-          if (!canvasRef.current) return;
-          const rect = canvasRef.current.getBoundingClientRect();
-          const cx = e.clientX - rect.left;
-          const cy = e.clientY - rect.top;
-          const xKm = (cx / canvasRef.current.width) * MAP_KM;
-          const yKm = (cy / canvasRef.current.height) * MAP_KM;
-
+        onMouseDown={(e) => {
+          const { xKm, yKm } = toWorldKm(e);
+          if (paintTool === 'border' || paintTool === 'nfz') {
+            dragStartRef.current = { xKm, yKm };
+            dragCurrRef.current = { xKm, yKm };
+            setTick(t => t + 1);
+            return;
+          }
+          if (paintTool === 'deploy_blue' && onDeployUnit) {
+            onDeployUnit('blue', xKm, yKm);
+            return;
+          }
+          if (paintTool === 'deploy_red' && onDeployUnit) {
+            onDeployUnit('red', xKm, yKm);
+            return;
+          }
           let nearest: TacticalUnit | null = null;
           let minD = 999;
           entitiesRef.current.forEach(u => {
             const d = Math.hypot(u.x - xKm, u.y - yKm);
-            if (d < minD && d < 8) {
+            if (d < minD && d < MAP_KM * 0.08) {
               minD = d;
               nearest = u;
             }
           });
           if (nearest) onSelectUnit((nearest as TacticalUnit).id);
         }}
+        onMouseMove={(e) => {
+          if (dragStartRef.current && (paintTool === 'border' || paintTool === 'nfz')) {
+            dragCurrRef.current = toWorldKm(e);
+          }
+        }}
+        onMouseUp={() => {
+          if (dragStartRef.current && dragCurrRef.current) {
+            const x1 = Math.min(dragStartRef.current.xKm, dragCurrRef.current.xKm);
+            const x2 = Math.max(dragStartRef.current.xKm, dragCurrRef.current.xKm);
+            const y1 = Math.min(dragStartRef.current.yKm, dragCurrRef.current.yKm);
+            const y2 = Math.max(dragStartRef.current.yKm, dragCurrRef.current.yKm);
+            if (x2 - x1 > 2 && y2 - y1 > 2) {
+              const poly: [number, number][] = [[x1, y1], [x2, y1], [x2, y2], [x1, y2]];
+              if (paintTool === 'border' && onDrawBorder) onDrawBorder(poly);
+              if (paintTool === 'nfz' && onAddNfz) onAddNfz(poly);
+            }
+          }
+          dragStartRef.current = null;
+          dragCurrRef.current = null;
+        }}
         className="w-full h-full cursor-crosshair"
       />
+
+      {/* TSS Mission Painting Toolbar (Top Right of Canvas) */}
+      {onChangePaintTool && (
+        <div className={`absolute top-4 right-4 z-10 flex items-center space-x-1 p-1.5 rounded-xl border shadow-xl ${
+          isLight ? 'bg-white/95 border-slate-200' : 'bg-slate-900/95 border-slate-800'
+        }`}>
+          {([
+            { id: 'select', label: 'Select', icon: <MousePointer2 className="w-3.5 h-3.5" /> },
+            { id: 'border', label: 'Border', icon: <Square className="w-3.5 h-3.5" /> },
+            { id: 'nfz', label: 'NFZ', icon: <ShieldAlert className="w-3.5 h-3.5" /> },
+            { id: 'deploy_blue', label: '+Blue', icon: <PlusCircle className="w-3.5 h-3.5 text-sky-500" /> },
+            { id: 'deploy_red', label: '+Red', icon: <PlusCircle className="w-3.5 h-3.5 text-rose-500" /> },
+          ] as Array<{ id: PaintTool; label: string; icon: React.ReactNode }>).map(tool => (
+            <button
+              key={tool.id}
+              onClick={() => onChangePaintTool(tool.id)}
+              className={`flex items-center space-x-1 px-2 py-1 rounded-lg text-[10px] font-bold transition ${
+                paintTool === tool.id
+                  ? 'bg-sky-600 text-white'
+                  : (isLight ? 'text-slate-600 hover:bg-slate-200' : 'text-slate-300 hover:bg-slate-800')
+              }`}
+            >
+              {tool.icon}
+              <span>{tool.label}</span>
+            </button>
+          ))}
+          {onClearZones && (borderPolygon || nfzPolygons.length > 0) && (
+            <button
+              onClick={onClearZones}
+              className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-500/10"
+              title="Clear Borders & NFZs"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Mini In-Canvas Status HUD */}
       <div className={`absolute top-4 left-4 rounded-xl p-3 text-xs font-mono space-y-1.5 pointer-events-none z-10 shadow-xl border ${
@@ -352,16 +523,18 @@ export const RadarCanvas: React.FC<RadarCanvasProps> = ({
       }`}>
         <div className="flex items-center justify-between font-bold border-b pb-1 border-slate-200 dark:border-slate-800">
           <span className="text-amber-600 dark:text-amber-400 font-black tracking-wide">
-            MAP: {mapTerrain.toUpperCase()}
+            MAP: {mapTerrain.toUpperCase()} ({MAP_KM}km)
           </span>
-          <span className="text-emerald-500 text-[10px] ml-3">● 50 Hz LIVE</span>
+          <span className="text-emerald-500 text-[10px] ml-3">● LIVE</span>
         </div>
         <div className="flex space-x-4 pt-0.5">
-          <div>Blue Forces: <b className="text-sky-600 dark:text-sky-400 text-sm">{blueAlive}</b> / {blueTotal}</div>
-          <div>Red Forces: <b className="text-rose-600 dark:text-rose-400 text-sm">{redAlive}</b> / {redTotal}</div>
+          <div>Blue: <b className="text-sky-600 dark:text-sky-400 text-sm">{blueAlive}</b>/{blueTotal}</div>
+          <div>Red: <b className="text-rose-600 dark:text-rose-400 text-sm">{redAlive}</b>/{redTotal}</div>
         </div>
         <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
-          AI Posture: <b className="text-emerald-600 dark:text-emerald-400">MUTUAL COVER + BVR</b>
+          ROE: <b className={roeMode === 'war' ? 'text-rose-500' : roeMode === 'escalation' ? 'text-amber-500' : 'text-emerald-500'}>
+            {roeMode.toUpperCase()}
+          </b>
         </div>
       </div>
     </div>

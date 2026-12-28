@@ -2,7 +2,8 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { Plane, Shield, Ship, Bell } from 'lucide-react';
 import type {
   TacticalUnit, Projectile, Explosion, DamageText,
-  TerrainType, ThemeMode, FleetConfig, TacticalOverlays
+  TerrainType, ThemeMode, FleetConfig, TacticalOverlays,
+  RoeMode, PaintTool, AARSummary, SimStateSnapshot
 } from './types/tactical';
 import { Header } from './components/Header';
 import { RadarCanvas } from './components/RadarCanvas';
@@ -11,6 +12,14 @@ import { TelemetryInspector } from './components/TelemetryInspector';
 import { OverlaysControl } from './components/OverlaysControl';
 import { FleetModal } from './components/FleetModal';
 import { AnalyticsCharts } from './components/AnalyticsCharts';
+import { AARModal } from './components/AARModal';
+import { AgentCatalogModal } from './components/AgentCatalogModal';
+import {
+  connectSimWebSocket,
+  createSimSession,
+  mutateSessionEntity,
+  updateSessionBordersAndRoe,
+} from './services/tssApi';
 
 export function App() {
   const [theme, setTheme] = useState<ThemeMode>('dark');
@@ -34,6 +43,18 @@ export function App() {
   });
 
   const [isCustomizerOpen, setIsCustomizerOpen] = useState<boolean>(false);
+  const [isCatalogOpen, setIsCatalogOpen] = useState<boolean>(false);
+  const [roeMode, setRoeMode] = useState<RoeMode>('war');
+  const [paintTool, setPaintTool] = useState<PaintTool>('select');
+  const [borderPolygon, setBorderPolygon] = useState<[number, number][] | null>(null);
+  const [nfzPolygons, setNfzPolygons] = useState<[number, number][][]>([]);
+  const [backendStatus, setBackendStatus] = useState<'live' | 'connecting' | 'offline'>('connecting');
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [mapSizeKm, setMapSizeKm] = useState<number>(100.0);
+  const [liveLatencies, setLiveLatencies] = useState<Record<string, number>>({});
+  const [aarSummary, setAarSummary] = useState<AARSummary | null>(null);
+  const [isAarOpen, setIsAarOpen] = useState<boolean>(false);
+  const wsRef = useRef<WebSocket | null>(null);
   const [selectedUnitId, setSelectedUnitId] = useState<string>('blue_air_1');
   const [manualOverride, setManualOverride] = useState<boolean>(true);
   const [toast, setToast] = useState<{ text: string; visible: boolean }>({ text: '', visible: false });
@@ -252,12 +273,94 @@ export function App() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [steerManual, fireWeapon]);
 
-  // High-performance 50 Hz physics simulation loop
+  // Convert backend SimStateSnapshot into TacticalUnit refs
+  const applySnapshot = useCallback((snap: SimStateSnapshot) => {
+    setMapSizeKm(snap.map_size_km || 50.0);
+    setLiveLatencies(snap.inference_latency_ms || {});
+    if (snap.border_polygon) setBorderPolygon(snap.border_polygon);
+    if (snap.nfz_polygons) setNfzPolygons(snap.nfz_polygons);
+
+    stepCountRef.current = snap.step;
+    simTimeRef.current = snap.sim_time_s;
+    if (timeDisplayRef.current) timeDisplayRef.current.textContent = `TIME: ${snap.sim_time_s.toFixed(1)}s`;
+    if (stepDisplayRef.current) stepDisplayRef.current.textContent = String(snap.step);
+
+    const mapped: TacticalUnit[] = snap.entities.map(e => {
+      const priWeapon = e.weapons.find(w => w.type === 'CANNON') ?? e.weapons[0];
+      const secWeapon = e.weapons.find(w => w.type === 'ROCKET' || w.type === 'SAM' || w.type === 'MISSILE');
+      const trailPts = (snap.trails[e.id] ?? []).map(([tx, ty]) => ({ x: tx, y: ty }));
+      return {
+        id: e.id,
+        team: e.team,
+        domain: e.domain,
+        class: e.variant,
+        x: e.x,
+        y: e.y,
+        heading: e.heading_deg,
+        speed: e.speed,
+        alt: e.z,
+        health: e.alive ? e.health : 0,
+        maxHealth: e.max_health || 100,
+        ammo: priWeapon ? priWeapon.ammo : 0,
+        missiles: secWeapon ? secWeapon.ammo : 0,
+        intent: e.doctrine_intent,
+        trail: trailPts,
+        weapons: e.weapons,
+        winchester: e.winchester,
+        inNfz: e.in_nfz,
+        sensorRangeKm: e.sensor_range_km,
+      };
+    });
+    entitiesRef.current = mapped;
+    setHudTick(t => t + 1);
+
+    if (snap.global_done && snap.aar_summary) {
+      setIsPlaying(false);
+      setAarSummary(snap.aar_summary);
+      setIsAarOpen(true);
+    }
+  }, []);
+
+  // Attempt connecting to live FastAPI H-MARL backend on mount; fall back gracefully to local sim
+  useEffect(() => {
+    let active = true;
+    createSimSession({ level: 5, roe_mode: 'war', terrain: mapTerrain })
+      .then(res => {
+        if (!active) return;
+        setSessionId(res.session_id);
+        setBackendStatus('live');
+        applySnapshot(res.state);
+        const ws = connectSimWebSocket(
+          res.session_id,
+          (snap) => {
+            if (active) applySnapshot(snap);
+          },
+          (st) => {
+            if (active) setBackendStatus(st === 'connected' ? 'live' : 'offline');
+          }
+        );
+        wsRef.current = ws;
+      })
+      .catch(() => {
+        if (active) setBackendStatus('offline');
+      });
+
+    return () => {
+      active = false;
+      if (wsRef.current) {
+        wsRef.current.close();
+        wsRef.current = null;
+      }
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // High-performance 50 Hz physics simulation loop (local fallback only when backend is offline)
   useEffect(() => {
     let animId: number;
 
     const loop = () => {
-      if (isPlaying) {
+      if (isPlaying && backendStatus !== 'live') {
         stepCountRef.current++;
         simTimeRef.current += 0.02 * simSpeed;
         frameCountRef.current++;
@@ -395,6 +498,34 @@ export function App() {
           dts[i].life--;
           if (dts[i].life <= 0) dts.splice(i, 1);
         }
+
+        // End-of-mission check in local fallback mode -> trigger AARModal instead of infinite loop
+        const bAlive = entitiesRef.current.filter(u => u.team === 'blue' && u.health > 0).length;
+        const rAlive = entitiesRef.current.filter(u => u.team === 'red' && u.health > 0).length;
+        const bTotal = entitiesRef.current.filter(u => u.team === 'blue').length;
+        const rTotal = entitiesRef.current.filter(u => u.team === 'red').length;
+        if (bTotal > 0 && rTotal > 0 && (bAlive === 0 || rAlive === 0)) {
+          setIsPlaying(false);
+          setAarSummary({
+            scenario_name: `Local_${mapTerrain.toUpperCase()}`,
+            roe_mode: roeMode,
+            step: stepCountRef.current,
+            sim_time_s: Number(simTimeRef.current.toFixed(1)),
+            winner: bAlive > 0 ? 'BLUE' : 'RED',
+            blue_alive: bAlive,
+            blue_total: bTotal,
+            blue_casualties: bTotal - bAlive,
+            red_alive: rAlive,
+            red_total: rTotal,
+            red_casualties: rTotal - rAlive,
+            shots_fired: { blue: 0, red: 0 },
+            shots_hit: { blue: 0, red: 0 },
+            hit_rate_pct: { blue: 0, red: 0 },
+            nfz_violations: 0,
+            recent_events: [],
+          });
+          setIsAarOpen(true);
+        }
       }
 
       animId = requestAnimationFrame(loop);
@@ -402,7 +533,7 @@ export function App() {
 
     animId = requestAnimationFrame(loop);
     return () => cancelAnimationFrame(animId);
-  }, [isPlaying, simSpeed, selectedUnitId, manualOverride, fireWeapon, showToast]);
+  }, [isPlaying, simSpeed, selectedUnitId, manualOverride, fireWeapon, showToast, backendStatus, mapTerrain, roeMode]);
 
   const activeUnit = entitiesRef.current.find(e => e.id === selectedUnitId) || entitiesRef.current[0];
   const blueAlive = entitiesRef.current.filter(e => e.team === 'blue' && e.health > 0).length;
@@ -428,12 +559,54 @@ export function App() {
           showToast(`🗺️ Map Switched to ${m.toUpperCase()}`);
         }}
         isPlaying={isPlaying}
-        onTogglePlay={() => setIsPlaying(prev => !prev)}
+        onTogglePlay={() => {
+          setIsPlaying(prev => {
+            const next = !prev;
+            if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+              wsRef.current.send(JSON.stringify({ cmd: next ? 'play' : 'pause' }));
+            }
+            return next;
+          });
+        }}
         onReset={() => {
-          initFleet(fleetConfig, mapTerrain);
-          showToast('🔄 Battlespace Reset to Initial Formation');
+          setIsAarOpen(false);
+          setAarSummary(null);
+          if (backendStatus === 'live') {
+            createSimSession({
+              level: 5,
+              roe_mode: roeMode,
+              terrain: mapTerrain,
+              border_polygon: borderPolygon,
+              nfz_polygons: nfzPolygons,
+              fleet_config: fleetConfig,
+            })
+              .then(res => {
+                setSessionId(res.session_id);
+                applySnapshot(res.state);
+                showToast('🔄 Live H-MARL Session Reset');
+              })
+              .catch(() => {
+                initFleet(fleetConfig, mapTerrain);
+                showToast('🔄 Local Battlespace Reset');
+              });
+          } else {
+            initFleet(fleetConfig, mapTerrain);
+            showToast('🔄 Battlespace Reset to Initial Formation');
+          }
         }}
         onOpenCustomizer={() => setIsCustomizerOpen(true)}
+        onOpenCatalog={() => setIsCatalogOpen(true)}
+        roeMode={roeMode}
+        onChangeRoe={(mode) => {
+          setRoeMode(mode);
+          if (sessionId && backendStatus === 'live') {
+            updateSessionBordersAndRoe(sessionId, { roe_mode: mode })
+              .then(applySnapshot)
+              .catch(() => {});
+          }
+          showToast(`🛡️ ROE Mode: ${mode.toUpperCase()}`);
+        }}
+        backendStatus={backendStatus}
         viewMode={viewMode}
         onToggleViewMode={setViewMode}
         timeDisplayRef={timeDisplayRef}
@@ -458,6 +631,59 @@ export function App() {
               blueTotal={blueTotal}
               redAlive={redAlive}
               redTotal={redTotal}
+              mapSizeKm={mapSizeKm}
+              roeMode={roeMode}
+              paintTool={paintTool}
+              onChangePaintTool={setPaintTool}
+              borderPolygon={borderPolygon}
+              nfzPolygons={nfzPolygons}
+              onDrawBorder={(poly) => {
+                setBorderPolygon(poly);
+                if (sessionId && backendStatus === 'live') {
+                  updateSessionBordersAndRoe(sessionId, { border_polygon: poly })
+                    .then(applySnapshot)
+                    .catch(() => {});
+                }
+                showToast('Border Updated');
+              }}
+              onAddNfz={(poly) => {
+                const next = [...nfzPolygons, poly];
+                setNfzPolygons(next);
+                if (sessionId && backendStatus === 'live') {
+                  updateSessionBordersAndRoe(sessionId, { nfz_polygons: next })
+                    .then(applySnapshot)
+                    .catch(() => {});
+                }
+                showToast('No-Fly Zone Marked');
+              }}
+              onClearZones={() => {
+                setBorderPolygon(null);
+                setNfzPolygons([]);
+                if (sessionId && backendStatus === 'live') {
+                  updateSessionBordersAndRoe(sessionId, { border_polygon: [], nfz_polygons: [] })
+                    .then(applySnapshot)
+                    .catch(() => {});
+                }
+                showToast('Cleared Borders & NFZs');
+              }}
+              onDeployUnit={(team, xKm, yKm) => {
+                if (sessionId && backendStatus === 'live') {
+                  mutateSessionEntity(sessionId, 'add', { team, domain: 'air', variant: 'AC1', x: xKm, y: yKm })
+                    .then(applySnapshot)
+                    .catch(() => {});
+                  showToast(`Deployed ${team.toUpperCase()} Air AC1`);
+                } else {
+                  const id = `${team}_air_${entitiesRef.current.length + 1}`;
+                  entitiesRef.current.push({
+                    id, team, domain: 'air', class: 'AC1 Air Fighter',
+                    x: xKm, y: yKm, heading: team === 'blue' ? 90 : 270,
+                    speed: 480, alt: 8.0, health: 100, maxHealth: 100,
+                    ammo: 200, missiles: 4, intent: 'DEPLOYED_CAP', trail: [],
+                  });
+                  setHudTick(t => t + 1);
+                  showToast(`Deployed ${id}`);
+                }
+              }}
             />
 
             {/* Quick Unit Selector Floating Strip */}
@@ -499,6 +725,7 @@ export function App() {
               blueTotal={blueTotal}
               redAlive={redAlive}
               redTotal={redTotal}
+              liveLatencies={liveLatencies}
             />
           </div>
         )}
@@ -564,6 +791,40 @@ export function App() {
           showToast('🚀 Custom Battlespace Deployed Successfully!');
         }}
         theme={theme}
+      />
+
+      {/* 6. MODAL: AFTER-ACTION REVIEW (AAR) DEBRIEF */}
+      <AARModal
+        isOpen={isAarOpen}
+        summary={aarSummary}
+        theme={theme}
+        onClose={() => setIsAarOpen(false)}
+        onOpenAnalytics={() => {
+          setIsAarOpen(false);
+          setViewMode('analytics');
+        }}
+        onReplay={() => {
+          setIsAarOpen(false);
+          setAarSummary(null);
+          if (backendStatus === 'live') {
+            createSimSession({ level: 5, roe_mode: roeMode, terrain: mapTerrain, fleet_config: fleetConfig })
+              .then(res => {
+                setSessionId(res.session_id);
+                applySnapshot(res.state);
+              })
+              .catch(() => initFleet(fleetConfig, mapTerrain));
+          } else {
+            initFleet(fleetConfig, mapTerrain);
+          }
+        }}
+      />
+
+      {/* 7. MODAL: SQLITE AGENT ATTRIBUTES CATALOG */}
+      <AgentCatalogModal
+        isOpen={isCatalogOpen}
+        theme={theme}
+        onClose={() => setIsCatalogOpen(false)}
+        onSaved={(msg) => showToast(msg)}
       />
     </div>
   );

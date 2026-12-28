@@ -11,6 +11,7 @@ from src.database.config import DB_PATH, SCHEMA_VERSION
 from src.database.db import Database
 from src.database.metrics_repo import MetricsRepository
 from src.database.migrations import SchemaManager
+from src.database.replay_repo import ReplayRepository
 from src.database.run_repo import RunRepository
 from src.database.scenario_repo import ScenarioRepository
 from src.database.seed import seed_all, seed_default_agent_params, seed_default_scenarios
@@ -21,6 +22,7 @@ __all__ = [
     "DB_PATH",
     "Database",
     "MetricsRepository",
+    "ReplayRepository",
     "RunRepository",
     "ScenarioRepository",
     "SCHEMA_VERSION",

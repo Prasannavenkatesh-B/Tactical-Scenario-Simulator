@@ -15,6 +15,9 @@ SCHEMA_V1: list[str] = [
         map_size_km REAL NOT NULL,
         episode_horizon INTEGER NOT NULL,
         weather TEXT DEFAULT 'clear',
+        roe_mode TEXT DEFAULT 'war',
+        border_polygon_json TEXT,
+        nfz_polygons_json TEXT,
         blue_entities TEXT NOT NULL,
         red_entities TEXT NOT NULL,
         created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
@@ -90,5 +93,23 @@ SCHEMA_V1: list[str] = [
     """,
     """
     CREATE INDEX IF NOT EXISTS idx_scenarios_level ON scenarios(level);
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS episode_replays (
+        replay_id INTEGER PRIMARY KEY AUTOINCREMENT,
+        scenario_id INTEGER,
+        scenario_name TEXT NOT NULL DEFAULT 'Live Scenario',
+        seed INTEGER NOT NULL DEFAULT 0,
+        roe_mode TEXT NOT NULL DEFAULT 'war',
+        winner TEXT,
+        total_steps INTEGER NOT NULL,
+        summary_json TEXT NOT NULL,
+        frames_blob BLOB NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (scenario_id) REFERENCES scenarios(scenario_id) ON DELETE SET NULL
+    );
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_replays_created ON episode_replays(created_at);
     """,
 ]

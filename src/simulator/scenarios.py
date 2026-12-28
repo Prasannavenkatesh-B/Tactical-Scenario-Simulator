@@ -50,6 +50,9 @@ class ScenarioConfig:
     randomize_team_zones: bool = True
     weather: str = "clear"
     seed: int | None = None
+    roe_mode: str = "war"  # "peace_patrol" | "escalation" | "war"
+    border_polygon: list[list[float]] | None = None
+    nfz_polygons: list[list[list[float]]] = field(default_factory=list)
 
 
 def generate_scenario(

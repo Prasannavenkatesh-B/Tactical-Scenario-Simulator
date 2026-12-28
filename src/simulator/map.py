@@ -57,6 +57,76 @@ class Map2D:
         self.blue_zone: tuple[float, float, float, float] = (0.0, half_x, 0.0, self.size_km)
         self.red_zone: tuple[float, float, float, float] = (half_x, self.size_km, 0.0, self.size_km)
 
+        # Optional painted polygon border and No-Fly Zones (NFZs)
+        self.border_polygon: list[tuple[float, float]] | None = None
+        self.nfz_polygons: list[list[tuple[float, float]]] = []
+
+    @staticmethod
+    def _point_in_polygon(x: float, y: float, polygon: list[tuple[float, float]]) -> bool:
+        """Ray-casting point-in-polygon check."""
+        n = len(polygon)
+        if n < 3:
+            return False
+        inside = False
+        j = n - 1
+        for i in range(n):
+            xi, yi = polygon[i]
+            xj, yj = polygon[j]
+            if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / ((yj - yi) + 1e-12) + xi):
+                inside = not inside
+            j = i
+        return inside
+
+    def set_border_polygon(self, polygon: list[list[float]] | list[tuple[float, float]] | None) -> None:
+        """Set or clear a custom painted gaming-area polygon border."""
+        if not polygon or len(polygon) < 3:
+            self.border_polygon = None
+            return
+        self.border_polygon = [(float(p[0]), float(p[1])) for p in polygon]
+        xs = [p[0] for p in self.border_polygon]
+        ys = [p[1] for p in self.border_polygon]
+        self.x_bounds = (max(0.0, min(xs)), min(self.size_km, max(xs)))
+        self.y_bounds = (max(0.0, min(ys)), min(self.size_km, max(ys)))
+
+    def set_nfz_polygons(self, polygons: list[list[list[float]]] | list[list[tuple[float, float]]] | None) -> None:
+        """Set or clear No-Fly / exclusion zone polygons."""
+        if not polygons:
+            self.nfz_polygons = []
+            return
+        cleaned: list[list[tuple[float, float]]] = []
+        for poly in polygons:
+            if len(poly) >= 3:
+                cleaned.append([(float(p[0]), float(p[1])) for p in poly])
+        self.nfz_polygons = cleaned
+
+    def is_in_nfz(self, position: tuple[float, float, float] | np.ndarray) -> bool:
+        """Return True if (x, y) lies inside any defined No-Fly Zone."""
+        x, y = float(position[0]), float(position[1])
+        return any(self._point_in_polygon(x, y, poly) for poly in self.nfz_polygons)
+
+    def has_line_of_sight(
+        self,
+        pos_a: tuple[float, float, float] | np.ndarray,
+        pos_b: tuple[float, float, float] | np.ndarray,
+        samples: int = 24,
+        clearance_km: float = 0.02,
+    ) -> bool:
+        """Check whether terrain blocks radar/optical line-of-sight between two 3D points."""
+        ax, ay = float(pos_a[0]), float(pos_a[1])
+        az = float(pos_a[2]) if len(pos_a) > 2 else 0.0
+        bx, by = float(pos_b[0]), float(pos_b[1])
+        bz = float(pos_b[2]) if len(pos_b) > 2 else 0.0
+
+        # Ground/low-level rays sample intermediate elevation points
+        for i in range(1, max(2, samples)):
+            t = i / float(samples)
+            px = ax + t * (bx - ax)
+            py = ay + t * (by - ay)
+            ray_z = az + t * (bz - az)
+            if ray_z + clearance_km < self.elevation_at(px, py):
+                return False
+        return True
+
     def _generate_terrain(self, seed: int | None) -> np.ndarray:
         """Generate smooth 2D procedural terrain elevation using multi-octave noise.
 
@@ -129,6 +199,8 @@ class Map2D:
         if not (self.x_bounds[0] <= x <= self.x_bounds[1]):
             return False
         if not (self.y_bounds[0] <= y <= self.y_bounds[1]):
+            return False
+        if self.border_polygon is not None and not self._point_in_polygon(x, y, self.border_polygon):
             return False
 
         if check_z and len(position) > 2:
@@ -313,4 +385,6 @@ class Map2D:
             "blue_zone": list(self.blue_zone),
             "red_zone": list(self.red_zone),
             "terrain_seed": self.terrain_seed,
+            "border_polygon": [list(p) for p in self.border_polygon] if self.border_polygon else None,
+            "nfz_polygons": [[list(p) for p in poly] for poly in self.nfz_polygons],
         }

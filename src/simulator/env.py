@@ -70,6 +70,7 @@ class TacticalEnv(BaseEnvironment):
         mode: str = "batch",
         seed: int | None = None,
         dt: float = DEFAULT_DT_SECONDS,
+        agent_params_override: dict[tuple[str, str], dict[str, typing.Any]] | None = None,
     ) -> None:
         """Initialize TacticalEnv.
 
@@ -78,10 +79,14 @@ class TacticalEnv(BaseEnvironment):
             mode: "batch" (headless, ultra-fast for RL) or "interactive" (renderable).
             seed: Initial RNG seed for reproducible execution.
             dt: Simulation physical integration step in seconds.
+            agent_params_override: Optional mapping {(domain_lower, variant_upper): db_row}.
         """
         self.mode: str = mode.lower()
         self.dt: float = float(dt)
         self.initial_seed: int | None = seed
+        self.agent_params_override: dict[tuple[str, str], dict[str, typing.Any]] = (
+            agent_params_override or {}
+        )
 
         # Seed internal RNG
         self.rng: np.random.Generator = np.random.default_rng(seed)
@@ -93,6 +98,16 @@ class TacticalEnv(BaseEnvironment):
 
         self.current_step: int = 0
         self.sim_time: float = 0.0
+        self.roe_mode: str = getattr(self.scenario_config, "roe_mode", "war")
+
+        # Per-episode combat & AAR telemetry
+        self.shots_fired: dict[str, int] = {"BLUE": 0, "RED": 0}
+        self.shots_hit: dict[str, int] = {"BLUE": 0, "RED": 0}
+        self.nfz_violations: int = 0
+        self.hostile_fired: bool = False
+        self.last_events: list[dict[str, typing.Any]] = []
+        self.last_winner: WinnerResult | None = None
+        self.global_done: bool = False
 
         # Simulation state
         self.map: Map2D = Map2D(size_km=self.scenario_config.map_size_km, terrain_seed=seed)
@@ -125,14 +140,37 @@ class TacticalEnv(BaseEnvironment):
         """
         eid = entity.entity_id
 
+        # Optional runtime DB override for (domain, variant)
+        dom_key = entity.domain.value.lower()
+        var_key = entity.aircraft_type.upper()
+        override = self.agent_params_override.get((dom_key, var_key)) or self.agent_params_override.get(
+            (dom_key, "DEFAULT")
+        )
+        if override:
+            if hasattr(entity, "max_speed_kmh") and override.get("max_speed"):
+                entity.max_speed_kmh = float(override["max_speed"])
+            if hasattr(entity, "max_turn_rate_deg") and override.get("turn_rate_max"):
+                entity.max_turn_rate_deg = float(override["turn_rate_max"])
+            if override.get("ammo_cannon") is not None and WeaponType.CANNON in entity.ammo:
+                entity.ammo[WeaponType.CANNON] = int(override["ammo_cannon"])
+            if override.get("ammo_rocket") is not None:
+                if WeaponType.ROCKET in entity.ammo:
+                    entity.ammo[WeaponType.ROCKET] = int(override["ammo_rocket"])
+                elif WeaponType.SAM in entity.ammo:
+                    entity.ammo[WeaponType.SAM] = int(override["ammo_rocket"])
+                elif WeaponType.MISSILE in entity.ammo:
+                    entity.ammo[WeaponType.MISSILE] = int(override["ammo_rocket"])
+
         # 1. Sensor setup
         if entity.domain == DomainType.AIR:
-            max_sensor_range = self.map.size_km * 0.8
+            max_sensor_range = float(override["sensor_range_km"]) if (override and override.get("sensor_range_km")) else self.map.size_km * 0.8
             sensor = Sensor("AIR_RADAR", max_range_km=max_sensor_range, rng=self.rng)
         elif entity.domain == DomainType.GROUND:
-            sensor = Sensor("GROUND_RADAR", max_range_km=GROUND_SENSOR_RANGE_KM, rng=self.rng)
+            max_sensor_range = float(override["sensor_range_km"]) if (override and override.get("sensor_range_km")) else GROUND_SENSOR_RANGE_KM
+            sensor = Sensor("GROUND_RADAR", max_range_km=max_sensor_range, rng=self.rng)
         elif entity.domain == DomainType.SEA:
-            sensor = Sensor("NAVAL_RADAR", max_range_km=SEA_RADAR_RANGE_KM, rng=self.rng)
+            max_sensor_range = float(override["sensor_range_km"]) if (override and override.get("sensor_range_km")) else SEA_RADAR_RANGE_KM
+            sensor = Sensor("NAVAL_RADAR", max_range_km=max_sensor_range, rng=self.rng)
         else:
             sensor = Sensor("GENERIC_SENSOR", max_range_km=20.0, rng=self.rng)
         self.sensors[eid] = sensor
@@ -142,8 +180,8 @@ class TacticalEnv(BaseEnvironment):
         if entity.domain == DomainType.AIR:
             is_ac1 = entity.aircraft_type.upper() == "AC1"
             wez_angle = AC1_WEZ_ANGLE_DEG if is_ac1 else AC2_WEZ_ANGLE_DEG
-            wez_range = AC1_WEZ_RANGE_KM if is_ac1 else AC2_WEZ_RANGE_KM
-            hit_prob = AC1_HIT_PROB_CANNON if is_ac1 else AC2_HIT_PROB_CANNON
+            wez_range = float(override["weapon_range_km"]) if (override and override.get("weapon_range_km")) else (AC1_WEZ_RANGE_KM if is_ac1 else AC2_WEZ_RANGE_KM)
+            hit_prob = float(override["hit_probability"]) if (override and override.get("hit_probability")) else (AC1_HIT_PROB_CANNON if is_ac1 else AC2_HIT_PROB_CANNON)
 
             cannon = Weapon(
                 weapon_type=WeaponType.CANNON,
@@ -165,21 +203,25 @@ class TacticalEnv(BaseEnvironment):
                 entity_weapons.append(rocket)
 
         elif entity.domain == DomainType.GROUND:
+            g_range = float(override["weapon_range_km"]) if (override and override.get("weapon_range_km")) else GROUND_WEZ_RANGE_KM
+            g_pk = float(override["hit_probability"]) if (override and override.get("hit_probability")) else GROUND_HIT_PROB
             sam = Weapon(
                 weapon_type=WeaponType.SAM,
-                max_range_km=GROUND_WEZ_RANGE_KM,
+                max_range_km=g_range,
                 wez_angle_deg=GROUND_WEZ_ANGLE_DEG,
-                base_pk=GROUND_HIT_PROB,
+                base_pk=g_pk,
                 rng=self.rng,
             )
             entity_weapons.append(sam)
 
         elif entity.domain == DomainType.SEA:
+            s_range = float(override["weapon_range_km"]) if (override and override.get("weapon_range_km")) else SEA_WEZ_RANGE_KM
+            s_pk = float(override["hit_probability"]) if (override and override.get("hit_probability")) else SEA_HIT_PROB
             missile = Weapon(
                 weapon_type=WeaponType.MISSILE,
-                max_range_km=SEA_WEZ_RANGE_KM,
+                max_range_km=s_range,
                 wez_angle_deg=SEA_WEZ_ANGLE_DEG,
-                base_pk=SEA_HIT_PROB,
+                base_pk=s_pk,
                 rng=self.rng,
             )
             entity_weapons.append(missile)
@@ -217,12 +259,24 @@ class TacticalEnv(BaseEnvironment):
 
         self.current_step = 0
         self.sim_time = 0.0
+        self.roe_mode = getattr(self.scenario_config, "roe_mode", "war")
+        self.shots_fired = {"BLUE": 0, "RED": 0}
+        self.shots_hit = {"BLUE": 0, "RED": 0}
+        self.nfz_violations = 0
+        self.hostile_fired = False
+        self.last_events = []
+        self.last_winner = None
+        self.global_done = False
 
         # Map and zones
         self.map = Map2D(
             size_km=self.scenario_config.map_size_km,
             terrain_seed=self.initial_seed,
         )
+        if getattr(self.scenario_config, "border_polygon", None):
+            self.map.set_border_polygon(self.scenario_config.border_polygon)
+        if getattr(self.scenario_config, "nfz_polygons", None):
+            self.map.set_nfz_polygons(self.scenario_config.nfz_polygons)
         self.map.assign_team_zones(
             randomize=self.scenario_config.randomize_team_zones,
             rng=self.rng,
@@ -420,6 +474,15 @@ class TacticalEnv(BaseEnvironment):
                     or (fire_general)
                 )
 
+                # Enforce War / Peace / Escalation ROE modes
+                if self.roe_mode == "peace_patrol":
+                    should_fire = False
+                elif self.roe_mode == "escalation" and entity.team == TeamSide.BLUE:
+                    target_preview = min(alive_opps, key=lambda o: compute_distance(entity.position, o.position)) if alive_opps else None
+                    in_nfz = target_preview is not None and self.map.is_in_nfz(target_preview.position)
+                    if not (self.hostile_fired or in_nfz):
+                        should_fire = False
+
                 if should_fire and alive_opps:
                     # Select closest target in WEZ cone
                     target = min(alive_opps, key=lambda o: compute_distance(entity.position, o.position))
@@ -428,17 +491,40 @@ class TacticalEnv(BaseEnvironment):
                         if isinstance(entity, AirEntity):
                             entity.is_shooting = True
 
+                        team_key = entity.team.value
+                        self.shots_fired[team_key] = self.shots_fired.get(team_key, 0) + 1
+                        if entity.team == TeamSide.RED:
+                            self.hostile_fired = True
+
                         effect: WeaponEffect = weapon.fire(entity, target, self.sim_time)
+                        evt = {
+                            "step": self.current_step,
+                            "time_s": round(self.sim_time, 2),
+                            "shooter": eid,
+                            "target": target.entity_id,
+                            "weapon": w_type.value,
+                            "hit": bool(effect.hit),
+                            "destroyed": bool(effect.hit and effect.target_destroyed),
+                        }
+                        self.last_events.append(evt)
+                        if len(self.last_events) > 50:
+                            self.last_events.pop(0)
+
+                        if effect.hit:
+                            self.shots_hit[team_key] = self.shots_hit.get(team_key, 0) + 1
                         if effect.hit and effect.target_destroyed:
                             kills_this_step[eid] += 1
                             died_this_step[target.entity_id] = True
 
         # ---------------------------------------------------------------------
-        # 5. Check Out-of-Bounds (Boundary Violations)
+        # 5. Check Out-of-Bounds (Boundary Violations) & NFZ Incursions
         # ---------------------------------------------------------------------
         for eid, entity in self.entities.items():
             if not entity.is_alive():
                 continue
+
+            if self.map.is_in_nfz(entity.position):
+                self.nfz_violations += 1
 
             if not self.map.is_in_bounds(entity.position):
                 entity.status = AgentStatus.OUT_OF_BOUNDS
@@ -459,6 +545,13 @@ class TacticalEnv(BaseEnvironment):
             winner = WinnerResult("BLUE")
         elif not blue_alive and red_alive:
             winner = WinnerResult("RED")
+        elif horizon_reached and self.roe_mode == "peace_patrol" and self.shots_fired.get("BLUE", 0) == 0:
+            winner = WinnerResult("PEACE_COMPLIANT")
+        elif horizon_reached:
+            winner = WinnerResult("DRAW")
+
+        self.global_done = global_done
+        self.last_winner = winner
 
         # ---------------------------------------------------------------------
         # 7. Compute Individual Entity Rewards
@@ -512,9 +605,43 @@ class TacticalEnv(BaseEnvironment):
             "sim_time": self.sim_time,
             "blue_alive_count": sum(1 for e in self.blue_entities if e.is_alive()),
             "red_alive_count": sum(1 for e in self.red_entities if e.is_alive()),
+            "roe_mode": self.roe_mode,
+            "nfz_violations": self.nfz_violations,
         }
 
         return obs_dict, reward_dict, done_dict, info_dict
+
+    def get_aar_summary(self) -> dict[str, typing.Any]:
+        """Build an After-Action Review (AAR) scorecard for the current/finished episode."""
+        blue_alive = sum(1 for e in self.blue_entities if e.is_alive())
+        red_alive = sum(1 for e in self.red_entities if e.is_alive())
+        blue_total = len(self.blue_entities)
+        red_total = len(self.red_entities)
+        b_shots = self.shots_fired.get("BLUE", 0)
+        r_shots = self.shots_fired.get("RED", 0)
+        b_hits = self.shots_hit.get("BLUE", 0)
+        r_hits = self.shots_hit.get("RED", 0)
+        return {
+            "scenario_name": self.scenario_config.name,
+            "roe_mode": self.roe_mode,
+            "step": self.current_step,
+            "sim_time_s": round(self.sim_time, 2),
+            "winner": str(self.last_winner) if self.last_winner else None,
+            "blue_alive": blue_alive,
+            "blue_total": blue_total,
+            "blue_casualties": max(0, blue_total - blue_alive),
+            "red_alive": red_alive,
+            "red_total": red_total,
+            "red_casualties": max(0, red_total - red_alive),
+            "shots_fired": {"blue": b_shots, "red": r_shots},
+            "shots_hit": {"blue": b_hits, "red": r_hits},
+            "hit_rate_pct": {
+                "blue": round((b_hits / b_shots) * 100.0, 1) if b_shots else 0.0,
+                "red": round((r_hits / r_shots) * 100.0, 1) if r_shots else 0.0,
+            },
+            "nfz_violations": self.nfz_violations,
+            "recent_events": list(self.last_events[-12:]),
+        }
 
     def render(self, mode: str = "human") -> np.ndarray | None:
         """Render the simulation state.

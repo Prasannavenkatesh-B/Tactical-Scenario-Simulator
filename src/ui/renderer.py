@@ -84,6 +84,10 @@ class Renderer:
         # 8. Boundary proximity alert
         self.overlays.render_boundary_warning()
 
+        # 8b. Mission Complete / AAR Debrief Overlay (replaces silent pause)
+        if getattr(self.state, "aar_summary", None) is not None:
+            self._render_aar_overlay(self.state.aar_summary)  # type: ignore[arg-type]
+
         # 9. Sidebar control panel & palette
         self.sidebar.render()
 
@@ -130,3 +134,35 @@ class Renderer:
         fps_text = f"FPS: {self.last_fps:4.1f}"
         fps_surf = self.fps_font.render(fps_text, True, (100, 220, 120))
         self.screen.blit(fps_surf, (WINDOW_WIDTH - fps_surf.get_width() - 14, 8))
+
+    def _render_aar_overlay(self, summary: dict) -> None:
+        """Render centered After-Action Review (AAR) modal on mission completion."""
+        map_rect = self.map_view.rect
+        card_w, card_h = 420, 200
+        card = pygame.Rect(
+            map_rect.centerx - card_w // 2,
+            map_rect.centery - card_h // 2,
+            card_w,
+            card_h,
+        )
+        bg = pygame.Surface((card_w, card_h), pygame.SRCALPHA)
+        bg.fill((12, 18, 28, 232))
+        self.screen.blit(bg, card.topleft)
+
+        winner = str(summary.get("winner") or "DRAW").upper()
+        border_col = (56, 189, 248) if winner in ("BLUE", "PEACE_COMPLIANT") else (244, 63, 94) if winner == "RED" else (245, 158, 11)
+        pygame.draw.rect(self.screen, border_col, card, 2, border_radius=8)
+
+        header = self.title_font.render(f"MISSION COMPLETE — {winner}", True, border_col)
+        self.screen.blit(header, header.get_rect(center=(card.centerx, card.top + 30)))
+
+        lines = [
+            f"Time: {summary.get('sim_time_s', 0)}s   |   Step: {summary.get('step', 0)}",
+            f"ROE Mode: {str(summary.get('roe_mode', 'war')).upper()}   |   NFZ Viol: {summary.get('nfz_violations', 0)}",
+            f"Blue Alive: {summary.get('blue_alive', 0)}/{summary.get('blue_total', 0)}   |   Red Alive: {summary.get('red_alive', 0)}/{summary.get('red_total', 0)}",
+            f"Hit Rate — Blue: {summary.get('hit_rate_pct', {}).get('blue', 0)}% | Red: {summary.get('hit_rate_pct', {}).get('red', 0)}%",
+            "Click Reset / Play or Load L1-L5 to start next mission.",
+        ]
+        for idx, line in enumerate(lines):
+            surf = self.menu_font.render(line, True, TEXT_COLOR if idx < 4 else TEXT_MUTED_COLOR)
+            self.screen.blit(surf, surf.get_rect(center=(card.centerx, card.top + 68 + idx * 24)))

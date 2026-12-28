@@ -50,6 +50,8 @@ class UIState:
     ai_active: bool = True
     ai_policies: dict[str, Any] = field(default_factory=dict)
     ai_status_text: str = "H-MARL AI: Active (6,000 Iters)"
+    aar_summary: dict[str, Any] | None = None
+    paint_tool: str = "select"  # "select" | "border" | "nfz"
 
     def __post_init__(self) -> None:
         self.scenario_io = ScenarioIO(self.db)
@@ -217,12 +219,15 @@ class UIState:
                 if len(trail) > TRAIL_LENGTH:
                     trail.pop(0)
 
-        # Auto-pause if global done reached
+        # Auto-pause and capture AAR summary if global done reached
         if info.get("global_done", False):
             self.mode = "paused"
+            if hasattr(self.env, "get_aar_summary"):
+                self.aar_summary = self.env.get_aar_summary()
 
     def reset_simulation(self) -> None:
         """Reset the simulation environment back to initial scenario state."""
+        self.aar_summary = None
         obs = self.env.reset(self.scenario_config)
         self.observations = obs
         self.current_step = 0

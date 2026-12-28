@@ -101,8 +101,31 @@ class Sensor:
         if d >= R or R <= 0.0:
             return 0.0
 
-        # Range falloff
-        range_factor = (1.0 - (d / R)) ** self.range_falloff
+        # Range falloff (scaled by optional aspect-dependent RCS via R ~ RCS^(1/4))
+        rcs_m2 = 1.0
+        if environment:
+            if environment.get("map") is not None:
+                map_ref = environment["map"]
+                if hasattr(map_ref, "has_line_of_sight") and not map_ref.has_line_of_sight(
+                    observer.position, target.position
+                ):
+                    return 0.0
+            if environment.get("target_rcs_m2") is not None:
+                rcs_m2 = max(1e-4, float(environment["target_rcs_m2"]))
+            elif bool(environment.get("use_aspect_rcs", False)):
+                # Frontal stealth aspect has smaller RCS than beam-on broadside
+                aspect_probe = compute_AA(
+                    observer_pos=observer.position[:2],
+                    observer_heading=observer.heading,
+                    target_pos=target.position[:2],
+                    target_heading=target.heading,
+                )
+                rcs_m2 = 0.15 + 0.85 * abs(math.sin(aspect_probe))
+
+        effective_R = R * (rcs_m2 ** 0.25)
+        if d >= effective_R or effective_R <= 0.0:
+            return 0.0
+        range_factor = (1.0 - (d / effective_R)) ** self.range_falloff
 
         # Aspect factor: penalty based on aspect angle
         aspect_angle = compute_AA(
@@ -113,7 +136,7 @@ class Sensor:
         )
         aspect_factor = 1.0 - (self.aspect_penalty * abs(math.cos(aspect_angle)))
 
-        # Environmental degradation
+        # Environmental & Electronic Warfare (ECM noise jamming) degradation
         env_factor = 1.0
         if environment:
             weather = str(environment.get("weather", "clear")).lower()
@@ -121,6 +144,10 @@ class Sensor:
                 env_factor = 0.85
             elif weather == "fog":
                 env_factor = 0.70
+
+            jamming = float(environment.get("jamming_power", 0.0))
+            if jamming > 0.0:
+                env_factor *= max(0.15, 1.0 - min(0.85, jamming))
 
         pd = self.base_pd * range_factor * aspect_factor * env_factor
         return float(np.clip(pd, 0.0, 1.0))

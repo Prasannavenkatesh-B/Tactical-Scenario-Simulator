@@ -30,7 +30,7 @@ class Database:
             self._memory_conn: sqlite3.Connection | None = None
         else:
             # Keep a persistent connection for in-memory database lifetime
-            self._memory_conn = sqlite3.connect(":memory:")
+            self._memory_conn = sqlite3.connect(":memory:", check_same_thread=False)
             self._memory_conn.row_factory = sqlite3.Row
             self._configure_connection(self._memory_conn)
 

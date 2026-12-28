@@ -1,9 +1,10 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, CartesianGrid,
   BarChart, Bar, ReferenceLine, Cell
 } from 'recharts';
 import { Activity, Zap, Award, Target, Clock, ShieldCheck, TrendingUp } from 'lucide-react';
+import { fetchLatestAudits, fetchTrainingMetrics } from '../services/tssApi';
 import type { ThemeMode } from '../types/tactical';
 
 interface AnalyticsChartsProps {
@@ -12,6 +13,7 @@ interface AnalyticsChartsProps {
   blueTotal: number;
   redAlive: number;
   redTotal: number;
+  liveLatencies?: Record<string, number>;
 }
 
 // Stage A (0 - 1,000) & Stage B (1,000 - 6,000) Curriculum Training Data
@@ -39,8 +41,56 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
   blueAlive,
   blueTotal,
   redAlive,
-  redTotal
+  redTotal,
+  liveLatencies = {},
 }) => {
+  const [liveHistory, setLiveHistory] = useState(trainingHistoryData);
+  const [auditInfo, setAuditInfo] = useState<{
+    chi2P?: number;
+    leveneP?: number;
+    entropy?: number;
+    realismRate?: number;
+    doctrinesDetected?: number;
+  }>({});
+
+  useEffect(() => {
+    fetchTrainingMetrics()
+      .then(res => {
+        if (res.metrics && res.metrics.length > 0) {
+          const mapped = res.metrics.map(m => ({
+            iter: Number(m.iteration ?? 0),
+            level: `L${m.level ?? 1}`,
+            winRate: Number(m.win_rate ?? 0),
+            reward: 0,
+            latency: 0.58,
+          }));
+          if (mapped.length >= 2) setLiveHistory(mapped);
+        }
+      })
+      .catch(() => { /* fallback to static baseline */ });
+
+    fetchLatestAudits()
+      .then(res => {
+        const nd = res.non_determinism as Record<string, any> | null;
+        const rl = (res.realism_stage_b || res.realism) as Record<string, any> | null;
+        setAuditInfo({
+          chi2P: nd?.statistical_tests?.chi_square?.p_value ?? nd?.chi_square?.p_value,
+          leveneP: nd?.statistical_tests?.levene?.p_value ?? nd?.levene?.p_value,
+          entropy: nd?.action_stochasticity?.normalized_entropy ?? nd?.normalized_entropy,
+          realismRate: rl?.summary?.detection_rate ?? rl?.detection_rate,
+          doctrinesDetected: rl?.summary?.detected_count ?? rl?.detected_count,
+        });
+      })
+      .catch(() => { /* fallback */ });
+  }, []);
+
+  const dynamicLatencyData = latencyByDomainData.map(item => {
+    if (item.domain.includes('AC1') && liveLatencies.air) return { ...item, latency: liveLatencies.air };
+    if (item.domain.includes('Ground') && liveLatencies.ground) return { ...item, latency: liveLatencies.ground };
+    if (item.domain.includes('Naval') && liveLatencies.sea) return { ...item, latency: liveLatencies.sea };
+    return item;
+  });
+
   const isLight = theme === 'light';
   const gridColor = isLight ? '#e2e8f0' : '#1e293b';
   const textColor = isLight ? '#64748b' : '#94a3b8';
@@ -85,10 +135,16 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
         <div className={`p-3.5 rounded-xl border ${cardBg}`}>
           <div className="flex items-center space-x-2 text-cyan-500 mb-1">
             <ShieldCheck className="w-4 h-4" />
-            <span className="text-[11px] font-bold uppercase tracking-wider">Test Suite</span>
+            <span className="text-[11px] font-bold uppercase tracking-wider">Doctrines & Tests</span>
           </div>
-          <div className="text-xl font-black font-mono text-cyan-400">421 / 421</div>
-          <div className="text-[10px] text-emerald-500 font-bold mt-0.5">✅ 100% Verified Passing</div>
+          <div className="text-xl font-black font-mono text-cyan-400">
+            {auditInfo.doctrinesDetected != null ? `${auditInfo.doctrinesDetected} / 16` : '421 / 421'}
+          </div>
+          <div className="text-[10px] text-emerald-500 font-bold mt-0.5">
+            {auditInfo.chi2P != null
+              ? `χ² p=${Number(auditInfo.chi2P).toExponential(2)} | H=${Number(auditInfo.entropy ?? 0).toFixed(2)}`
+              : '✅ 100% Verified Passing'}
+          </div>
         </div>
       </div>
 
@@ -107,7 +163,7 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
         </div>
         <div className="h-56 w-full">
           <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={trainingHistoryData}>
+            <AreaChart data={liveHistory}>
               <defs>
                 <linearGradient id="winRateGrad" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="5%" stopColor="#10b981" stopOpacity={0.4}/>
@@ -142,7 +198,7 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
           </div>
           <div className="h-48 w-full">
             <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={latencyByDomainData} layout="vertical">
+              <BarChart data={dynamicLatencyData} layout="vertical">
                 <CartesianGrid strokeDasharray="3 3" stroke={gridColor} />
                 <XAxis type="number" domain={[0, 2.5]} stroke={textColor} fontSize={11} tickFormatter={(v) => `${v}ms`} />
                 <YAxis dataKey="domain" type="category" stroke={textColor} fontSize={10} width={110} />
@@ -156,7 +212,7 @@ export const AnalyticsCharts: React.FC<AnalyticsChartsProps> = ({
                 />
                 <ReferenceLine x={2.0} stroke="#ef4444" strokeDasharray="4 4" label={{ value: 'DRDO 2.0ms Deadline', fill: '#ef4444', fontSize: 10 }} />
                 <Bar dataKey="latency" name="Latency (ms)" fill="#38bdf8" radius={[0, 4, 4, 0]}>
-                  {latencyByDomainData.map((_, index) => (
+                  {dynamicLatencyData.map((_, index) => (
                     <Cell key={`cell-${index}`} fill={index === 4 ? '#10b981' : '#38bdf8'} />
                   ))}
                 </Bar>

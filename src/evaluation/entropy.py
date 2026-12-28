@@ -77,8 +77,8 @@ def differential_entropy_gaussian(
         return 0.0
 
     # Guard against non-positive standard deviations
-    s = np.clip(s, 1e-12, None)
-    term = np.log(2.0 * np.pi * np.e * (s ** 2))
+    s_clipped = np.clip(s, 1e-12, None)
+    term = np.log(2.0 * np.pi * np.e * (s_clipped ** 2))
     return float(0.5 * np.sum(term))
 
 
