@@ -33,16 +33,60 @@ class InputHandler:
         # 1. Mouse Button Down
         if event.type == pygame.MOUSEBUTTONDOWN:
             mx, my = event.pos
+            # Top menubar dropdown check
+            if self.renderer is not None and hasattr(self.renderer, "handle_menubar_click"):
+                if self.renderer.handle_menubar_click(mx, my):
+                    return True
             # Sidebar check
             if self.sidebar.handle_click(mx, my):
                 return True
             # Timeline check
             if self.timeline.handle_click(mx, my):
                 return True
+            # Map View border / NFZ drag start
+            if event.button == 1 and self.map_view.rect.collidepoint(mx, my) and getattr(self.map_view, "paint_tool", "select") in ("border", "nfz"):
+                self.map_view.is_dragging_border = True
+                self.map_view.drag_start = (mx, my)
+                self.map_view.drag_current = (mx, my)
+                return True
             # Map View check
             if self.map_view.handle_click(mx, my, event.button):
                 return True
             return False
+
+        # 1b. Mouse Motion (border / NFZ drag preview)
+        if event.type == pygame.MOUSEMOTION:
+            if self.map_view.is_dragging_border:
+                mx, my = event.pos
+                clamped_x = max(self.map_view.rect.left, min(self.map_view.rect.right, mx))
+                clamped_y = max(self.map_view.rect.top, min(self.map_view.rect.bottom, my))
+                self.map_view.drag_current = (clamped_x, clamped_y)
+                return True
+
+        # 1c. Mouse Button Up (finalize border / NFZ polygon)
+        if event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            if self.map_view.is_dragging_border and self.map_view.drag_start and self.map_view.drag_current:
+                x1, y1 = self.map_view.screen_to_world(*self.map_view.drag_start)
+                x2, y2 = self.map_view.screen_to_world(*self.map_view.drag_current)
+                wx1, wx2 = min(x1, x2), max(x1, x2)
+                wy1, wy2 = min(y1, y2), max(y1, y2)
+                if wx2 - wx1 > 1.0 and wy2 - wy1 > 1.0:
+                    poly = [(wx1, wy1), (wx2, wy1), (wx2, wy2), (wx1, wy2)]
+                    poly_lists = [[wx1, wy1], [wx2, wy1], [wx2, wy2], [wx1, wy2]]
+                    if self.map_view.paint_tool == "border":
+                        self.state.env.map.set_border_polygon(poly)
+                        self.state.scenario_config.border_polygon = poly_lists
+                    elif self.map_view.paint_tool == "nfz":
+                        existing = list(getattr(self.state.env.map, "nfz_polygons", []) or [])
+                        existing.append(poly)
+                        self.state.env.map.set_nfz_polygons(existing)
+                        self.state.scenario_config.nfz_polygons = [
+                            [[float(px), float(py)] for px, py in p] for p in existing
+                        ]
+                self.map_view.is_dragging_border = False
+                self.map_view.drag_start = None
+                self.map_view.drag_current = None
+                return True
 
         # 2. Keyboard Key Down
         elif event.type == pygame.KEYDOWN:

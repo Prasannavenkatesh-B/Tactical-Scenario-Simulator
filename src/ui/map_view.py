@@ -41,6 +41,7 @@ class MapView:
         self.drag_start: tuple[int, int] | None = None
         self.drag_current: tuple[int, int] | None = None
         self.is_dragging_border: bool = False
+        self.paint_tool: str = "select"  # "select" | "border" | "nfz"
 
     def world_to_screen(self, world_x: float, world_y: float) -> tuple[int, int]:
         """Convert world coordinates (in km) to screen pixel coordinates."""
@@ -143,12 +144,36 @@ class MapView:
         if self.state.show_grid:
             self._render_grid()
 
-        # 4. Map Border
+        # 4. Map Border & Custom Painted Border / NFZ Polygons
         pygame.draw.rect(self.screen, BORDER_COLOR, self.rect, 2)
+        self._render_custom_zones()
 
         # 5. Active border drag overlay if dragging
         if self.is_dragging_border and self.drag_start and self.drag_current:
             self.render_border_selection_overlay(self.drag_start, self.drag_current)
+
+    def _render_custom_zones(self) -> None:
+        """Render custom painted operational border and No-Fly Zone polygons."""
+        border_poly = getattr(self.state.env.map, "border_polygon", None)
+        if border_poly and len(border_poly) >= 3:
+            pts = [self.world_to_screen(float(x), float(y)) for x, y in border_poly]
+            pygame.draw.polygon(self.screen, (6, 182, 212), pts, 2)
+
+        for poly in getattr(self.state.env.map, "nfz_polygons", []) or []:
+            if len(poly) < 3:
+                continue
+            pts = [self.world_to_screen(float(x), float(y)) for x, y in poly]
+            xs = [p[0] for p in pts]
+            ys = [p[1] for p in pts]
+            w = max(1, max(xs) - min(xs))
+            h = max(1, max(ys) - min(ys))
+            overlay = pygame.Surface((w, h), pygame.SRCALPHA)
+            local_pts = [(p[0] - min(xs), p[1] - min(ys)) for p in pts]
+            pygame.draw.polygon(overlay, (244, 63, 94, 55), local_pts)
+            self.screen.blit(overlay, (min(xs), min(ys)))
+            pygame.draw.polygon(self.screen, (244, 63, 94), pts, 2)
+            lbl = self.font.render("NFZ", True, (251, 113, 133))
+            self.screen.blit(lbl, (pts[0][0] + 4, pts[0][1] + 4))
 
     def _render_team_zones(self) -> None:
         """Render transparent overlays indicating team spawn/patrol zones."""

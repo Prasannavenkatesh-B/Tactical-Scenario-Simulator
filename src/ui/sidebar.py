@@ -266,6 +266,27 @@ class Sidebar:
             self.screen.blit(rs, rs.get_rect(center=rr.center))
             self.click_regions.append((rr, "set_roe", mode_val))
 
+        cur_y += 28
+        # Operational Border / NFZ Drag Tool Toggle
+        map_view = getattr(self, "map_view", None)
+        cur_tool = getattr(map_view, "paint_tool", "select") if map_view else "select"
+        tool_lbl = self.small_font.render("Map Tool:", True, TEXT_MUTED_COLOR)
+        self.screen.blit(tool_lbl, (cur_x, cur_y))
+        cur_y += 14
+        tool_w = (content_w - 12) // 3
+        for idx, (lbl, tval, col) in enumerate([
+            ("SELECT", "select", (56, 130, 180)),
+            ("BORDER", "border", (6, 140, 165)),
+            ("NFZ", "nfz", (185, 50, 70)),
+        ]):
+            tr = pygame.Rect(cur_x + idx * (tool_w + 6), cur_y, tool_w, 22)
+            active = cur_tool == tval
+            pygame.draw.rect(self.screen, col if active else BUTTON_BG_COLOR, tr, border_radius=3)
+            pygame.draw.rect(self.screen, HIGHLIGHT_COLOR if active else BORDER_COLOR, tr, 1, border_radius=3)
+            ts = self.small_font.render(lbl, True, TEXT_COLOR)
+            self.screen.blit(ts, ts.get_rect(center=tr.center))
+            self.click_regions.append((tr, "set_map_tool", tval))
+
     def _render_section_header(self, text: str, x: int, y: int, width: int) -> int:
         """Render consistent sub-header styling."""
         head_surf = self.title_font.render(text, True, ACCENT_COLOR)
@@ -349,6 +370,12 @@ class Sidebar:
                 elif action == "set_roe":
                     self.state.env.roe_mode = str(param)
                     self.state.scenario_config.roe_mode = str(param)
+                    return True
+
+                elif action == "set_map_tool":
+                    map_view = getattr(self, "map_view", None)
+                    if map_view is not None:
+                        map_view.paint_tool = str(param)
                     return True
 
         return True
