@@ -704,8 +704,8 @@ export function App() {
               }}
             />
 
-            {/* Quick Unit Selector Floating Strip (Blue | Red with live HP dots) */}
-            <div className={`absolute bottom-3 left-3 right-3 mx-auto w-fit max-w-[96%] rounded-xl px-2.5 py-1.5 flex flex-wrap items-center justify-center gap-1.5 z-10 shadow-2xl border backdrop-blur-sm ${
+            {/* Quick Unit Selector Floating Strip (Blue | Red with live HP dots, clear of MapLibre corner controls) */}
+            <div className={`absolute bottom-3 left-1/2 -translate-x-1/2 w-fit max-w-[calc(100%-210px)] rounded-xl px-2 py-1 flex flex-wrap items-center justify-center gap-1 z-10 shadow-2xl border backdrop-blur-sm ${
               isLight ? 'bg-white/95 border-slate-300' : 'bg-slate-900/95 border-slate-800'
             }`}>
               <span className="text-[10px] font-black text-sky-500 uppercase tracking-wider mr-0.5 shrink-0">
@@ -943,9 +943,9 @@ export function App() {
         )}
       </div>
 
-      {/* 3. Toast Notifications (top-center so it never overlaps the Cockpit panel) */}
-      <div className={`fixed top-16 left-1/2 -translate-x-1/2 pointer-events-none transition-all duration-300 rounded-xl px-4 py-2 text-xs font-mono z-50 shadow-2xl border border-amber-500/80 flex items-center space-x-2 ${
-        toast.visible ? 'opacity-100 translate-y-0' : 'opacity-0 -translate-y-2'
+      {/* 3. Toast Notifications (centered near bottom above unit strip so it never overlaps map toolbars) */}
+      <div className={`fixed bottom-28 left-1/2 -translate-x-1/2 pointer-events-none transition-all duration-300 rounded-xl px-4 py-2 text-xs font-mono z-50 shadow-2xl border border-amber-500/80 flex items-center space-x-2 ${
+        toast.visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
       } ${isLight ? 'bg-white/95 text-slate-900' : 'bg-slate-900/95 text-amber-200'}`}>
         <Bell className="w-3.5 h-3.5 text-amber-500 shrink-0" />
         <span>{toast.text}</span>
